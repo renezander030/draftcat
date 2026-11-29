@@ -591,11 +591,17 @@ var skipReasonWait = 10 * time.Minute
 
 // approvalButtons is the keyboard on every approval message. The update pump
 // reads its callback data to tell an approval tap from a command tap.
-// shortDuration prints 1h for an hour and 30m for half of one.
+// shortDuration prints 1h for an hour, 1h30m for ninety minutes and 30m for
+// half an hour: Duration.String without its zero trailing units.
 func shortDuration(d time.Duration) string {
 	s := d.String()
-	s = strings.TrimSuffix(s, "0s")
-	return strings.TrimSuffix(s, "0m")
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 func approvalButtons() [][]map[string]string {
@@ -1476,10 +1482,13 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// a retry keeps the same fixed instructions first, so it reads them from the prompt cache too
 				r, err := callLLM(withStablePrefix(aiCtx, stable), cfg, role, callPrompt, budget)
 				aiCancel()
-				if errors.Is(err, errNoChoices) && r != nil && len(schema) > 0 && attempt < retries {
+				if errors.Is(err, errNoChoices) && r != nil {
+					// An empty reply is paid for: its usage counts on the step either way.
 					tokens += r.InputTokens + r.OutputTokens
 					cost += r.CostUSD
 					stepFields["model"], stepFields["tokens"], stepFields["cost_usd"] = r.Model, tokens, cost
+				}
+				if errors.Is(err, errNoChoices) && r != nil && len(schema) > 0 && attempt < retries {
 					log.Printf("[pipeline:%s][step:%s] OUTPUT_INVALID: no reply; output retry %d/%d",
 						pipeline.Name, step.Name, attempt+1, retries)
 					callPrompt = outputRetryPrompt(prompt, errors.New("it contained no reply"))

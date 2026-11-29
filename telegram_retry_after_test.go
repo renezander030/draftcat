@@ -54,3 +54,13 @@ func TestTelegramRetryAfterIsBounded(t *testing.T) {
 		t.Fatal("a long flood wait fails the send")
 	}
 }
+
+// shortDuration names a button's duration the way an operator writes it.
+func TestShortDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{time.Hour: "1h", 90 * time.Minute: "1h30m", 30 * time.Minute: "30m",
+		2 * time.Hour: "2h", 45 * time.Second: "45s", time.Hour + 30*time.Second: "1h0m30s"} {
+		if got := shortDuration(d); got != want {
+			t.Errorf("shortDuration(%s) = %q, want %q", d, got, want)
+		}
+	}
+}

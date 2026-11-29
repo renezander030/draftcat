@@ -101,3 +101,20 @@ func TestTelegramApproveAndAllowButton(t *testing.T) {
 		t.Fatalf("an unoffered tap must not approve: %+v", d)
 	}
 }
+
+// A call that names no agent is allowed again only without an agent name: the
+// exact-call grant does not become a grant for every agent.
+func TestApproveAndAllowWithoutAgentStaysExact(t *testing.T) {
+	useReliabilityStore(t)
+	ch := &allowingChannel{}
+	g := newToolGate(grantsBy(gateCfg(grantableEmail()), 4242), ch)
+	if _, r := postGate(t, g, `{"action_id":"u-1","tool":"send_email","args":{"to":"a@example.com"}}`); r.DecidedBy != "operator" {
+		t.Fatalf("the operator approves and allows: %+v", r)
+	}
+	if _, r := postGate(t, g, `{"action_id":"u-2","tool":"send_email","args":{"to":"a@example.com"}}`); r.DecidedBy != "grant" {
+		t.Fatalf("the same unnamed call is released: %+v", r)
+	}
+	if _, r := postGate(t, g, `{"action_id":"u-3","agent":"other","tool":"send_email","args":{"to":"a@example.com"}}`); r.DecidedBy != "operator" {
+		t.Fatalf("a named agent with the same arguments reaches a human: %+v", r)
+	}
+}

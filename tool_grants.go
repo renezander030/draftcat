@@ -41,7 +41,10 @@ func (g *toolGate) grantVerdict(req ToolCallRequest) (toolPolicyVerdict, int64, 
 	}
 	gr, ok, err := state.UseToolGrant(req.Tool, req.Agent, g.cfg.Telegram.Security.AllowedUsers, g.now(),
 		func(gr statestore.ToolGrant) bool {
-			return (gr.ArgsHash == "" || gr.ArgsHash == req.argsHash) && grantCoversArgs(gr.Scope, req.Args)
+			// An exact-call grant names its agent exactly: one stored for a call
+			// without an agent does not stand for every agent.
+			exact := gr.ArgsHash == "" || (gr.ArgsHash == req.argsHash && gr.Agent == req.Agent)
+			return exact && grantCoversArgs(gr.Scope, req.Args)
 		})
 	if err != nil {
 		log.Printf("[tool-gate] grant lookup for %s failed, asking a human: %v", req.Tool, err)

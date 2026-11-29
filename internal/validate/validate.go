@@ -399,11 +399,12 @@ func checkReceiptAnchor(cfg *config.Config, rep *validateReport) {
 
 // checkReserveMaxCost warns where reserve_max_cost cannot reserve: no cost cap
 // to reserve against, or a capped role whose model has no prices (its
-// reservation is 0, so that call is a stop on settled spend as before).
+// reservation is 0, so that call is a stop on settled spend as before). A
+// model marked free has no prices on purpose and is not named.
 func checkReserveMaxCost(cfg *config.Config, rep *validateReport) {
 	unpriced := func(role string) bool {
 		m, ok := cfg.Models[cfg.Roles[role]]
-		return ok && !m.Priced()
+		return ok && !m.Priced() && !m.Free
 	}
 	warnRoles := func(path string, roles map[string]bool) {
 		names := make([]string, 0, len(roles))
