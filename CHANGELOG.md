@@ -7,6 +7,7 @@
 - Model calls resume by themselves once the usage ledger can be read again. A failed read of the state store blocked every model call until restart; now it blocks only while the read fails. Usage the ledger could not record, and invalid provider usage, still block until restart.
 - Telegram calls that hit flood control (`429` with `retry_after`) wait the time Telegram names and are sent again, up to 30 seconds in all, so an approval prompt sent during a burst is delayed instead of failing the approval. A longer wait fails the call as before.
 - An ai step with `output_schema` asks the model again under `output_retries` when the provider's reply carries no message (`choices` empty), instead of failing the run. The empty reply's usage is settled and counts in the step's tokens and cost; with `output_retries: 0` the step fails at once as before.
+- Scope a standing grant to argument values: `/grant send_email 1h 10 to=*@example.com` releases only calls whose `to` matches the glob (the same matching as an `args` glob, up to 8 arguments); any other call of the tool still reaches a human and takes no use. `/grants` shows the scope. Before, a `key=value` field was read as the agent name.
 ## 0.16.1
 
 - Every tool-gate glob refuses a value containing a `..` path segment, including single-star, question-mark and character-class patterns. Validation also refuses a glob containing a literal `..` segment.

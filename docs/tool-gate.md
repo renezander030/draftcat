@@ -636,6 +636,7 @@ its calls from the Telegram operator chat:
 ```
 /grant send_email 2h 20           # the next 20 calls within 2 hours
 /grant send_email 30m 5 inbox     # only for agent "inbox"
+/grant send_email 1h 10 to=*@example.com   # only calls whose `to` matches
 /grants                           # live grants: uses left, time left, who issued them
 /ungrant g_3f9a1c22e0b4           # end one now
 ```
@@ -647,8 +648,15 @@ operator who issued it and the use it took (`standing grant g_3f9a1c22e0b4 by
 operator 111111, use 3 of 20`). The earliest-expiring grant that covers the
 call is used, and each use is taken once even under concurrent calls.
 
+`arg=glob` after the other fields narrows a grant to calls whose argument
+matches, with the same glob matching as an `args` constraint; up to 8 arguments
+may be named, and a call that lacks one of them is not covered. `/grants`
+shows the scope (`only to=*@example.com`).
+
 A grant does not cover:
 
+- a call outside the grant's own argument scope, or the operator's refusal
+  of that exact call inside `repeat_window`;
 - a call with arguments outside the rule, or past a `max_per_day` total or
   `max_calls_per_day` — those still reach a human (`review_above` never
   applies on a rule with `require_approval`, which already asks every time);

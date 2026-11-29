@@ -39,7 +39,8 @@ func (g *toolGate) grantVerdict(req ToolCallRequest) (toolPolicyVerdict, int64, 
 	if state == nil {
 		return toolPolicyVerdict{}, 0, false
 	}
-	gr, ok, err := state.UseToolGrant(req.Tool, req.Agent, g.cfg.Telegram.Security.AllowedUsers, g.now())
+	gr, ok, err := state.UseToolGrant(req.Tool, req.Agent, g.cfg.Telegram.Security.AllowedUsers, g.now(),
+		func(gr statestore.ToolGrant) bool { return grantCoversArgs(gr.Scope, req.Args) })
 	if err != nil {
 		log.Printf("[tool-gate] grant lookup for %s failed, asking a human: %v", req.Tool, err)
 		return toolPolicyVerdict{}, 0, false
@@ -53,6 +54,18 @@ func (g *toolGate) grantVerdict(req ToolCallRequest) (toolPolicyVerdict, int64, 
 	}, gr.GrantedBy, true
 }
 
+// grantCoversArgs reports whether every argument a grant's scope names is in
+// the call and matches its glob, with the same matching as an args glob.
+func grantCoversArgs(scope map[string]string, args map[string]interface{}) bool {
+	for name, glob := range scope {
+		v, present := args[name]
+		if ok, _ := (config.ArgConstraint{Glob: glob}).Check(v, present); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func newGrantID() string {
 	b := make([]byte, 6)
 	if _, err := rand.Read(b); err != nil {
@@ -61,12 +74,39 @@ func newGrantID() string {
 	return "g_" + hex.EncodeToString(b)
 }
 
-const grantUsage = "Usage: /grant <tool> <duration> [uses] [agent]\ne.g. /grant send_email 2h 20\n/grants lists live grants, /ungrant <id> ends one."
+const grantUsage = "Usage: /grant <tool> <duration> [uses] [agent] [arg=glob ...]\ne.g. /grant send_email 2h 20 to=*@example.com\n/grants lists live grants, /ungrant <id> ends one."
+
+// maxGrantScope bounds how many arguments one grant may narrow.
+const maxGrantScope = 8
 
 // parseGrant reads "/grant <tool> <duration> [uses] [agent]" and checks it
 // against the tool's rule.
 func parseGrant(args string, gate config.ToolGateConfig, by int64, now time.Time) (statestore.ToolGrant, error) {
-	f := strings.Fields(args)
+	var f []string
+	var scope map[string]string
+	for _, tok := range strings.Fields(args) {
+		name, glob, isScope := strings.Cut(tok, "=")
+		if !isScope {
+			f = append(f, tok)
+			continue
+		}
+		if name == "" || glob == "" {
+			return statestore.ToolGrant{}, fmt.Errorf("an argument scope is arg=glob (got %q)", tok)
+		}
+		if err := config.CheckGlob(glob); err != nil {
+			return statestore.ToolGrant{}, fmt.Errorf("%s: %v", tok, err)
+		}
+		if scope == nil {
+			scope = map[string]string{}
+		}
+		if _, dup := scope[name]; dup {
+			return statestore.ToolGrant{}, fmt.Errorf("argument %s is scoped twice", name)
+		}
+		scope[name] = glob
+	}
+	if len(scope) > maxGrantScope {
+		return statestore.ToolGrant{}, fmt.Errorf("at most %d argument scopes", maxGrantScope)
+	}
 	if len(f) < 2 || len(f) > 4 {
 		return statestore.ToolGrant{}, fmt.Errorf("%s", grantUsage)
 	}
@@ -96,13 +136,24 @@ func parseGrant(args string, gate config.ToolGateConfig, by int64, now time.Time
 		agent = f[3]
 	}
 	return statestore.ToolGrant{GrantID: newGrantID(), Tool: f[0], Agent: agent, GrantedBy: by,
-		GrantedAt: now, ExpiresAt: now.Add(d).Truncate(time.Second), MaxUses: uses}, nil
+		GrantedAt: now, ExpiresAt: now.Add(d).Truncate(time.Second), MaxUses: uses, Scope: scope}, nil
 }
 
 func describeGrant(g statestore.ToolGrant, now time.Time) string {
 	agent := "any agent"
 	if g.Agent != "" {
 		agent = "agent " + g.Agent
+	}
+	if len(g.Scope) > 0 {
+		names := make([]string, 0, len(g.Scope))
+		for name := range g.Scope {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for i, name := range names {
+			names[i] = name + "=" + g.Scope[name]
+		}
+		agent += ", only " + strings.Join(names, " ")
 	}
 	left := g.ExpiresAt.Sub(now).Round(time.Minute)
 	return fmt.Sprintf("%s  %s, %s: %d of %d used, %s left (by %d)", g.GrantID, g.Tool, agent, g.Uses, g.MaxUses, left, g.GrantedBy)
