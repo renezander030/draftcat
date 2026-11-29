@@ -11,6 +11,11 @@
 - Approve a routine call and allow the same call again for an hour with one tap: a Telegram tool-call prompt for a rule with `allow_grants` carries an **Approve + allow 1h** button, which approves the call and stores a grant for the same agent, tool and arguments, issued by the operator who tapped it. `/grants` lists it and `/ungrant` ends it; other arguments still reach a human. The state store's `tool_grants` table gains the `arg_scope` and `args_hash` columns at first start.
 - Mark a model that costs nothing per call with `free: true`: its calls keep running after a cost cap (`per_day_cost`, `per_pipeline_cost`, a pipeline's `per_day_cost`) is reached, while paid models stay stopped. Token caps still apply, any cost the provider reports still counts, and `draftcat validate` refuses `free: true` on a model with a price.
 - An ai step that fails (invalid output after its retries, a refused retry, a failed call) keeps its model, tokens and cost on its `error` step span, its Prometheus step metrics and its OTLP span, as a successful step does, so failed attempts count in spend dashboards.
+
+### Upgrade notes
+
+All new settings are optional; configurations without them decide as before, and policy hashes and permit bindings are unchanged. Two behaviors change by default: a retried call whose approval timed out is asked again instead of repeat-denied, and a failed ledger read no longer blocks model calls past its own duration. The `tool_grants` table gains `arg_scope` and `args_hash` at first start; older binaries ignore both columns, so a grant scoped with them would apply unscoped after a downgrade: end scoped grants with `/ungrant` before downgrading.
+
 ## 0.16.1
 
 - Every tool-gate glob refuses a value containing a `..` path segment, including single-star, question-mark and character-class patterns. Validation also refuses a glob containing a literal `..` segment.
