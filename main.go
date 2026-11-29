@@ -604,29 +604,52 @@ func (t *TGBot) apiCall(method string, payload map[string]interface{}) (json.Raw
 		return t.api(method, payload)
 	}
 	body, _ := json.Marshal(payload)
-	resp, err := tgClient.Post(
-		fmt.Sprintf("%s/bot%s/%s", telegramAPIBase, t.token, method),
-		"application/json",
-		bytes.NewReader(body),
-	)
-	if err != nil {
-		// The request URL embeds the bot token; transport errors quote it.
-		return nil, redactedError{err}
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	waited := time.Duration(0)
+	for {
+		resp, err := tgClient.Post(
+			fmt.Sprintf("%s/bot%s/%s", telegramAPIBase, t.token, method),
+			"application/json",
+			bytes.NewReader(body),
+		)
+		if err != nil {
+			// The request URL embeds the bot token; transport errors quote it.
+			return nil, redactedError{err}
+		}
+		respBody, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
 
-	var result struct {
-		OK          bool            `json:"ok"`
-		Description string          `json:"description"`
-		Result      json.RawMessage `json:"result"`
-	}
-	json.Unmarshal(respBody, &result)
-	if !result.OK {
+		var result struct {
+			OK          bool            `json:"ok"`
+			ErrorCode   int             `json:"error_code"`
+			Description string          `json:"description"`
+			Result      json.RawMessage `json:"result"`
+			Parameters  struct {
+				RetryAfter int `json:"retry_after"`
+			} `json:"parameters"`
+		}
+		json.Unmarshal(respBody, &result)
+		if result.OK {
+			return result.Result, nil
+		}
+		// Telegram's flood control says how long to wait. Wait that long and
+		// send again, up to tgMaxRetryWait in all, so an approval prompt is
+		// delayed rather than lost.
+		if wait := time.Duration(result.Parameters.RetryAfter) * time.Second; (result.ErrorCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusTooManyRequests) &&
+			wait > 0 && waited+wait <= tgMaxRetryWait {
+			log.Printf("[telegram] %s rate limited, retrying in %s", method, wait)
+			tgSleep(wait)
+			waited += wait
+			continue
+		}
 		return nil, fmt.Errorf("TG %s failed: %s", method, result.Description)
 	}
-	return result.Result, nil
 }
+
+// tgMaxRetryWait bounds how long one Telegram call waits out flood control.
+const tgMaxRetryWait = 30 * time.Second
+
+// tgSleep is time.Sleep; tests replace it.
+var tgSleep = time.Sleep
 
 func (t *TGBot) Send(text string) error {
 	_, err := t.apiCall("sendMessage", map[string]interface{}{
