@@ -30,6 +30,15 @@ The maximum cost of a call is `(input estimate × cost_per_1k_input + max_tokens
 
 A model without `cost_per_1k_input` and `cost_per_1k_output` reserves nothing, so its calls stop on settled spend as without the key; `draftcat validate` warns when a capped role uses such a model, and when the key is set without a cap. The same key under `pipelines[].budget` applies the reservation to that pipeline's `per_day_cost`.
 
+A model that costs nothing per call (a local model, a free tier) can be marked `free: true`. Its calls are admitted after `per_day_cost`, `per_pipeline_cost` or a pipeline's `per_day_cost` is reached, so free work keeps running when the paid budget is spent; the token caps still apply to it, and any cost the provider reports for it still counts toward the day. `draftcat validate` refuses `free: true` on a model with a `cost_per_1k_input` or `cost_per_1k_output`.
+
+```yaml
+models:
+  local:
+    model: llama3.1:8b
+    free: true
+```
+
 ### Per-pipeline daily caps
 
 A pipeline can carry its own daily allowance so one pipeline cannot use the whole day's budget:

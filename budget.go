@@ -244,7 +244,9 @@ func (b *BudgetTracker) acquire(ctx context.Context) error {
 }
 func (b *BudgetTracker) release() { <-b.root().gate }
 
-func (b *BudgetTracker) admit(ctx context.Context, cfg *config.Config, requested int, model string, worstCase float64) (string, error) {
+// admit admits one model call against the caps. A free model's call is not
+// held to the cost caps, only to the token caps.
+func (b *BudgetTracker) admit(ctx context.Context, cfg *config.Config, requested int, model string, free bool, worstCase float64) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -259,17 +261,24 @@ func (b *BudgetTracker) admit(ctx context.Context, cfg *config.Config, requested
 		b.pipelineCostLimit = cfg.Budgets.PerPipelineCost
 		pipelineCost = b.pipelineCostLimit
 	}
-	if err := b.checkLocked(cfg.Budgets.PerDayTokens, requested, r.dayCostLimit, pipelineCost); err != nil {
+	dayCost := r.dayCostLimit
+	if free {
+		dayCost, pipelineCost = 0, 0
+	}
+	if err := b.checkLocked(cfg.Budgets.PerDayTokens, requested, dayCost, pipelineCost); err != nil {
 		return "", err
 	}
 	pipeline := pipelineFromContext(ctx)
 	caps := cfg.PipelineBudget(pipeline)
+	if free {
+		caps.PerDayCost = 0
+	}
 	if caps.Capped() {
 		if err := b.checkPipelineDayLocked(ctx, pipeline, caps, requested, worstCase); err != nil {
 			return "", err
 		}
 	}
-	reserve := costReservation(cfg.Budgets.ReserveMaxCost, r.dayCostLimit, worstCase)
+	reserve := costReservation(cfg.Budgets.ReserveMaxCost, dayCost, worstCase)
 	pipelineReserve := costReservation(caps.ReserveMaxCost, caps.PerDayCost, worstCase)
 	if reserve > 0 {
 		if r.costToday+reserve > r.dayCostLimit {
@@ -279,7 +288,7 @@ func (b *BudgetTracker) admit(ctx context.Context, cfg *config.Config, requested
 	id := newRunID(time.Now())
 	if r.store != nil {
 		label := statestore.UsageLabel{Model: model, Pipeline: pipeline, PipelineDayTokens: caps.PerDayTokens, PipelineDayCost: caps.PerDayCost, ReserveCost: reserve, PipelineReserveCost: pipelineReserve}
-		if err := r.store.BeginBudgetCall(ctx, id, time.Now(), requested, cfg.Budgets.PerDayTokens, r.dayCostLimit, label); err != nil {
+		if err := r.store.BeginBudgetCall(ctx, id, time.Now(), requested, cfg.Budgets.PerDayTokens, dayCost, label); err != nil {
 			return "", err
 		}
 	}

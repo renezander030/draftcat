@@ -460,6 +460,9 @@ func checkPromptCache(cfg *config.Config, rep *validateReport) {
 		if m.PromptCache && !cfg.Provider.CachesPrompt(m) {
 			rep.warnf("models."+n+".prompt_cache", "has no effect: prompt caching is sent for anthropic/ models on OpenRouter only")
 		}
+		if m.Free && m.Priced() {
+			rep.errf("models."+n+".free", "a free model carries no cost_per_1k_input or cost_per_1k_output")
+		}
 	}
 }
 

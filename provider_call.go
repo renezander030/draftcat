@@ -102,7 +102,7 @@ func callLLM(ctx context.Context, cfg *config.Config, role, prompt string, track
 			if cachePrefix(ctx, cfg, model, prompt) != "" {
 				worst += model.WorstCaseCost(len(prompt), 0) * cacheWritePremium
 			}
-			id, err := b.admit(ctx, cfg, maxTokens, model.Model, worst)
+			id, err := b.admit(ctx, cfg, maxTokens, model.Model, model.Free, worst)
 			if err != nil {
 				return nil, err
 			}

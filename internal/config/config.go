@@ -309,6 +309,12 @@ type ModelConfig struct {
 	// that only pays the write. Applies to anthropic/ models on OpenRouter;
 	// any other model or provider is sent the plain prompt as before.
 	PromptCache bool `yaml:"prompt_cache"`
+	// Free marks a model that costs nothing per call (a local model, a free
+	// tier). Its calls are admitted after a cost cap is reached, so free work
+	// keeps running when the paid budget is spent; token caps still apply and
+	// any cost the provider reports still counts. A free model carries no
+	// per-1k price.
+	Free bool `yaml:"free"`
 }
 
 // IsAnthropic reports whether the model id names an Anthropic model on
