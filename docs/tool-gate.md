@@ -583,8 +583,11 @@ decision on an identical call — same `agent`, same `tool`, same argument hash:
 - an identical call **still being decided** joins the open prompt and receives
   the same decision (and the same `approval_id`), so a harness that retries a
   timed-out request does not page the operator twice;
-- a call the operator or a rule **denied** is denied again without asking,
-  `decided_by: repeat-guard`, `rule: repeat_window`;
+- a call the operator **refused** is denied again without asking,
+  `decided_by: repeat-guard`, `rule: repeat_window`, and a standing grant does
+  not release it either, even one issued after the refusal;
+- a call whose approval **timed out**, or whose prompt could not be sent, is
+  asked again: silence is not a refusal;
 - a call the operator **approved** is asked again by default — approving one
   send does not approve the next, because the next one has the same side
   effect. A rule may opt in with `remember_approval: true` for tools whose

@@ -845,6 +845,10 @@ func (g *toolGate) repeatCheck(req ToolCallRequest, rule config.ToolRule) (*tool
 	ago := now.Sub(tk.decidedAt).Round(time.Second)
 	switch resp.Decision {
 	case "deny":
+		if !tk.wasRefused() {
+			// The operator did not answer, or the channel failed: ask again.
+			break
+		}
 		reason := fmt.Sprintf("repeat of a call denied %s ago (%s) — not asking again inside repeat_window", ago, resp.Reason)
 		log.Printf("[tool-gate] DENY %s (repeat guard: denied %s ago) agent=%q", req.Tool, ago, req.Agent)
 
