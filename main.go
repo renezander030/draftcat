@@ -446,11 +446,15 @@ func providerCallLLM(ctx context.Context, cfg *config.Config, role string, promp
 		Attempts:         attempts,
 	}
 	if len(result.Choices) == 0 {
-		return completion, fmt.Errorf("LLM returned no choices")
+		return completion, errNoChoices
 	}
 	completion.Text = result.Choices[0].Message.Content
 	return completion, nil
 }
+
+// errNoChoices is a paid reply that carries no message. Its usage is settled
+// like any reply's, and a step with output_retries asks again.
+var errNoChoices = errors.New("LLM returned no choices")
 
 // --- Operator Channel Interface ---
 // Each channel (TG, Slack, etc.) implements this interface.
@@ -1420,6 +1424,14 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// a retry keeps the same fixed instructions first, so it reads them from the prompt cache too
 				r, err := callLLM(withStablePrefix(aiCtx, stable), cfg, role, callPrompt, budget)
 				aiCancel()
+				if errors.Is(err, errNoChoices) && r != nil && len(schema) > 0 && attempt < retries {
+					tokens += r.InputTokens + r.OutputTokens
+					cost += r.CostUSD
+					log.Printf("[pipeline:%s][step:%s] OUTPUT_INVALID: no reply; output retry %d/%d",
+						pipeline.Name, step.Name, attempt+1, retries)
+					callPrompt = outputRetryPrompt(prompt, errors.New("it contained no reply"))
+					continue
+				}
 				if err != nil {
 					if attempt > 0 {
 						return fmt.Errorf("[step:%s] LLM call failed on output retry %d/%d: %w", step.Name, attempt, retries, err)
