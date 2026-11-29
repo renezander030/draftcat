@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.17.0
+
+- An operator's refusal of a call outranks a standing grant: an identical call (same agent, tool and arguments) the operator refused inside `repeat_window` is not released by a grant, even one issued after the refusal, and is answered with that refusal. Other calls under the grant are released as before.
 ## 0.16.1
 
 - Every tool-gate glob refuses a value containing a `..` path segment, including single-star, question-mark and character-class patterns. Validation also refuses a glob containing a literal `..` segment.

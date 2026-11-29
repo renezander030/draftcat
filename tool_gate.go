@@ -166,6 +166,16 @@ type toolTicket struct {
 	decidedAt time.Time
 	resp      ToolCallResponse
 	cancel    context.CancelFunc
+	// refused is set when the operator said no. A timeout or a failed channel
+	// leaves it unset: silence is not a refusal, so the repeat guard asks again.
+	refused bool
+}
+
+// wasRefused reports whether the operator refused this call.
+func (t *toolTicket) wasRefused() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.refused
 }
 
 func (t *toolTicket) result() (ToolCallResponse, bool) {
@@ -414,7 +424,9 @@ func (g *toolGate) HandleCall(w http.ResponseWriter, r *http.Request) {
 	// A standing grant stands in for the operator on a plain require_approval
 	// ask. It is taken while the cap lock is held, so a grant cannot carry a
 	// call past a daily total the rules just checked.
-	if verdict.Grantable {
+	// An operator's refusal of this exact call outranks a grant: the call goes
+	// on to the repeat guard, which answers with that refusal.
+	if verdict.Grantable && !g.recentlyRefused(req) {
 		if gv, approver, ok := g.grantVerdict(req); ok {
 			verdict, req.approverID = gv, approver
 		}
@@ -771,6 +783,27 @@ func ticketFor(req ToolCallRequest, now time.Time) *toolTicket {
 
 func repeatKey(req ToolCallRequest) string {
 	return req.Agent + "\x00" + req.Tool + "\x00" + req.argsHash
+}
+
+// recentlyRefused reports whether the operator refused this exact call (same
+// agent, tool and arguments) inside repeat_window.
+func (g *toolGate) recentlyRefused(req ToolCallRequest) bool {
+	window := g.cfg.ToolGate.RepeatWindowOrDefault()
+	if window <= 0 {
+		return false
+	}
+	g.mu.Lock()
+	e := g.recent[repeatKey(req)]
+	var tk *toolTicket
+	if e != nil && g.now().Sub(e.last) <= window {
+		tk = e.ticket
+	}
+	g.mu.Unlock()
+	if tk == nil {
+		return false
+	}
+	resp, decided := tk.result()
+	return decided && resp.Decision == "deny" && tk.wasRefused()
 }
 
 // repeatCheck consults the gate's memory of this exact call. It returns:
@@ -1161,6 +1194,11 @@ func (g *toolGate) finishAction(req ToolCallRequest, resp ToolCallResponse) Tool
 		g.tickets[tk.ID] = tk
 	}
 	g.mu.Unlock()
+	if countTrip {
+		tk.mu.Lock()
+		tk.refused = true
+		tk.mu.Unlock()
+	}
 	g.updateTicket(req.ActionID, resp)
 	return resp
 }
