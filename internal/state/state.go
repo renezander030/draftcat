@@ -182,7 +182,8 @@ CREATE TABLE IF NOT EXISTS tool_grants (
     uses         INTEGER NOT NULL DEFAULT 0,
     revoked_at   INTEGER NOT NULL DEFAULT 0,
     revoked_by   INTEGER NOT NULL DEFAULT 0,
-    arg_scope    TEXT NOT NULL DEFAULT ''    -- JSON {arg: glob}; '' = any arguments
+    arg_scope    TEXT NOT NULL DEFAULT '',   -- JSON {arg: glob}; '' = any arguments
+    args_hash    TEXT NOT NULL DEFAULT ''    -- only calls with exactly these arguments; '' = any
 );
 CREATE INDEX IF NOT EXISTS idx_tool_grants_tool ON tool_grants(tool, expires_at);
 CREATE TABLE IF NOT EXISTS budget_days (
@@ -293,6 +294,7 @@ CREATE TABLE IF NOT EXISTS receipt_anchor_state (
 		`ALTER TABLE budget_calls ADD COLUMN reserved_cost REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE budget_calls ADD COLUMN reserved_pipeline_cost REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE tool_grants ADD COLUMN arg_scope TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE tool_grants ADD COLUMN args_hash TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := tx.ExecContext(context.Background(), alter); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			return err

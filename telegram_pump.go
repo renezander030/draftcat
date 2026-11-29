@@ -187,6 +187,9 @@ func approvalCallback(data string) bool {
 	if data == "" {
 		return false
 	}
+	if data == approveAllowData {
+		return true
+	}
 	for _, row := range approvalButtons() {
 		for _, b := range row {
 			if b["callback_data"] == data {

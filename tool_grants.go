@@ -40,7 +40,9 @@ func (g *toolGate) grantVerdict(req ToolCallRequest) (toolPolicyVerdict, int64, 
 		return toolPolicyVerdict{}, 0, false
 	}
 	gr, ok, err := state.UseToolGrant(req.Tool, req.Agent, g.cfg.Telegram.Security.AllowedUsers, g.now(),
-		func(gr statestore.ToolGrant) bool { return grantCoversArgs(gr.Scope, req.Args) })
+		func(gr statestore.ToolGrant) bool {
+			return (gr.ArgsHash == "" || gr.ArgsHash == req.argsHash) && grantCoversArgs(gr.Scope, req.Args)
+		})
 	if err != nil {
 		log.Printf("[tool-gate] grant lookup for %s failed, asking a human: %v", req.Tool, err)
 		return toolPolicyVerdict{}, 0, false
@@ -64,6 +66,25 @@ func grantCoversArgs(scope map[string]string, args map[string]interface{}) bool 
 		}
 	}
 	return true
+}
+
+// allowSameCallFor is how long "Approve + allow" allows the same call again.
+const allowSameCallFor = time.Hour
+
+// allowSameCall stores the grant an "Approve + allow" tap asked for: the same
+// agent, tool and arguments, for dec.AllowFor, at most maxGrantUses calls. It
+// returns the text the approval's reason gains.
+func (g *toolGate) allowSameCall(req ToolCallRequest, dec OperatorDecision) string {
+	now := g.now()
+	d := min(dec.AllowFor, maxGrantDuration)
+	gr := statestore.ToolGrant{GrantID: newGrantID(), Tool: req.Tool, Agent: req.Agent, GrantedBy: dec.ApproverID,
+		GrantedAt: now, ExpiresAt: now.Add(d).Truncate(time.Second), MaxUses: maxGrantUses, ArgsHash: req.argsHash}
+	if err := state.CreateToolGrant(gr); err != nil {
+		log.Printf("[tool-gate] grant for the same %s call not stored: %v", req.Tool, err)
+		return "; the same call was not allowed further (grant not stored)"
+	}
+	log.Printf("[tool-gate] grant %s: the same %s call until %s, agent=%q, by %d", gr.GrantID, req.Tool, gr.ExpiresAt.UTC().Format(time.RFC3339), req.Agent, dec.ApproverID)
+	return fmt.Sprintf("; the same call is allowed for %s (grant %s)", shortDuration(d), gr.GrantID)
 }
 
 func newGrantID() string {
@@ -143,6 +164,13 @@ func describeGrant(g statestore.ToolGrant, now time.Time) string {
 	agent := "any agent"
 	if g.Agent != "" {
 		agent = "agent " + g.Agent
+	}
+	if g.ArgsHash != "" {
+		short := strings.TrimPrefix(g.ArgsHash, "sha256:")
+		if len(short) > 12 {
+			short = short[:12]
+		}
+		agent += ", only the same arguments (" + short + ")"
 	}
 	if len(g.Scope) > 0 {
 		names := make([]string, 0, len(g.Scope))

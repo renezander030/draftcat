@@ -25,15 +25,18 @@ type ToolGrant struct {
 	// an argument and its value a glob the argument must match. Empty = any
 	// arguments the tool's rule allows.
 	Scope map[string]string
+	// ArgsHash narrows the grant to calls with exactly these arguments (the
+	// gate's argument hash). Empty = any arguments.
+	ArgsHash string
 }
 
-const toolGrantColumns = `grant_id, tool, agent, granted_by, granted_at, expires_at, max_uses, uses, revoked_at, revoked_by, arg_scope`
+const toolGrantColumns = `grant_id, tool, agent, granted_by, granted_at, expires_at, max_uses, uses, revoked_at, revoked_by, arg_scope, args_hash`
 
 func scanToolGrant(scan func(...interface{}) error) (ToolGrant, error) {
 	var g ToolGrant
 	var granted, expires, revoked int64
 	var scope string
-	if err := scan(&g.GrantID, &g.Tool, &g.Agent, &g.GrantedBy, &granted, &expires, &g.MaxUses, &g.Uses, &revoked, &g.RevokedBy, &scope); err != nil {
+	if err := scan(&g.GrantID, &g.Tool, &g.Agent, &g.GrantedBy, &granted, &expires, &g.MaxUses, &g.Uses, &revoked, &g.RevokedBy, &scope, &g.ArgsHash); err != nil {
 		return ToolGrant{}, err
 	}
 	if scope != "" {
@@ -62,8 +65,8 @@ func (s *StateStore) CreateToolGrant(g ToolGrant) error {
 		scope = string(b)
 	}
 	_, err := s.db.ExecContext(context.Background(),
-		`INSERT INTO tool_grants (grant_id, tool, agent, granted_by, granted_at, expires_at, max_uses, arg_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.GrantID, g.Tool, g.Agent, g.GrantedBy, g.GrantedAt.Unix(), g.ExpiresAt.Unix(), g.MaxUses, scope)
+		`INSERT INTO tool_grants (grant_id, tool, agent, granted_by, granted_at, expires_at, max_uses, arg_scope, args_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.GrantID, g.Tool, g.Agent, g.GrantedBy, g.GrantedAt.Unix(), g.ExpiresAt.Unix(), g.MaxUses, scope, g.ArgsHash)
 	return err
 }
 

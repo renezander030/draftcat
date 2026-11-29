@@ -906,6 +906,11 @@ func (g *toolGate) askHuman(parent context.Context, tk *toolTicket, req ToolCall
 	}
 	tk.cancel = cancel
 	tk.mu.Unlock()
+	if verdict.Grantable && state != nil {
+		// A call asked only because the rule requires approval may be
+		// approved together with the same call for the next hour.
+		ctx = withAllowOffer(ctx, allowSameCallFor)
+	}
 	dec, derr := g.ch.SendForApproval(ctx, draft, nil)
 	if err := state.ResolveApproval(pendingID); err != nil {
 		g.updateTicket(tk.ID, unavailableToolResponse(tk.ID))
@@ -925,6 +930,9 @@ func (g *toolGate) askHuman(parent context.Context, tk *toolTicket, req ToolCall
 		resp.Reason = "approval timed out — the gate denies rather than assumes yes"
 	case dec.Action == "approve":
 		resp.Decision, resp.Reason = "allow", "operator approved"
+		if dec.AllowFor > 0 && verdict.Grantable {
+			resp.Reason += g.allowSameCall(req, dec)
+		}
 	default:
 		resp.trip = true
 	}

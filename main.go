@@ -484,7 +484,28 @@ type OperatorDecision struct {
 	Text       string // adjustment text for "adjust"; the operator's reason for "skip" (may be empty)
 	ApproverID int64  // user id that approved (only if Action == "approve"); 0 if unknown
 	DeciderID  int64  // user id that skipped or adjusted; 0 if unknown
+	// AllowFor is set when the operator approved with "Approve + allow 1h":
+	// the same call is allowed again for that long. Only a prompt that
+	// offered it (withAllowOffer) can return it.
+	AllowFor time.Duration
 }
+
+// allowOfferKey marks an approval prompt that may offer "Approve + allow".
+type allowOfferKey struct{}
+
+// withAllowOffer lets the prompt offer approving the same call again for d.
+func withAllowOffer(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, allowOfferKey{}, d)
+}
+
+// allowOffer is the offer withAllowOffer put on ctx, or 0.
+func allowOffer(ctx context.Context) time.Duration {
+	d, _ := ctx.Value(allowOfferKey{}).(time.Duration)
+	return d
+}
+
+// approveAllowData is the callback of the "Approve + allow" button.
+const approveAllowData = "approve_allow"
 
 // QuorumDecision is the outcome of an N-of-M approval gate.
 type QuorumDecision struct {
@@ -570,6 +591,13 @@ var skipReasonWait = 10 * time.Minute
 
 // approvalButtons is the keyboard on every approval message. The update pump
 // reads its callback data to tell an approval tap from a command tap.
+// shortDuration prints 1h for an hour and 30m for half of one.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	s = strings.TrimSuffix(s, "0s")
+	return strings.TrimSuffix(s, "0m")
+}
+
 func approvalButtons() [][]map[string]string {
 	return [][]map[string]string{
 		{
@@ -727,6 +755,12 @@ func (t *TGBot) Name() string { return channels.Telegram }
 // each consume the other's taps.
 func (t *TGBot) SendForApproval(ctx context.Context, draft string, approvers []int64) (OperatorDecision, error) {
 	buttons := approvalButtons()
+	allowFor := allowOffer(ctx)
+	if allowFor > 0 {
+		buttons = append(buttons, []map[string]string{
+			{"text": "Approve + allow " + shortDuration(allowFor), "callback_data": approveAllowData},
+		})
+	}
 
 	w, err := t.sendApprovalPrompt(draft, buttons)
 	if err != nil {
@@ -786,6 +820,15 @@ func (t *TGBot) SendForApproval(ctx context.Context, draft string, approvers []i
 					t.answerCallback(cb.ID, "Skipped")
 					t.editButtons(msgID, draft+"\n\n[Skipped]", nil)
 					return OperatorDecision{Action: "skip", DeciderID: cb.From.ID}, nil
+				case approveAllowData:
+					if allowFor <= 0 {
+						t.answerCallback(cb.ID, "")
+						continue
+					}
+					label := "Approved, allowed for " + shortDuration(allowFor)
+					t.answerCallback(cb.ID, label)
+					t.editButtons(msgID, draft+"\n\n["+label+"]", nil)
+					return OperatorDecision{Action: "approve", ApproverID: cb.From.ID, AllowFor: allowFor}, nil
 				case "skip_reason":
 					t.answerCallback(cb.ID, "Send the reason as a text message")
 					// The skip is decided now; only the reason is outstanding.
