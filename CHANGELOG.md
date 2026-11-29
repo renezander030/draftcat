@@ -4,6 +4,7 @@
 
 - An operator's refusal of a call outranks a standing grant: an identical call (same agent, tool and arguments) the operator refused inside `repeat_window` is not released by a grant, even one issued after the refusal, and is answered with that refusal. Other calls under the grant are released as before.
 - A call whose approval timed out, or whose prompt could not be delivered, is asked again when the agent retries it. Only an operator's refusal is repeated by the repeat guard inside `repeat_window`; silence is not a refusal. `max_repeats` still bounds how often one call is asked.
+- Model calls resume by themselves once the usage ledger can be read again. A failed read of the state store blocked every model call until restart; now it blocks only while the read fails. Usage the ledger could not record, and invalid provider usage, still block until restart.
 ## 0.16.1
 
 - Every tool-gate glob refuses a value containing a `..` path segment, including single-star, question-mark and character-class patterns. Validation also refuses a glob containing a literal `..` segment.
