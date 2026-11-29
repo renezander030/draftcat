@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
+	"slices"
 	"time"
 )
 
@@ -82,13 +82,8 @@ func (s *StateStore) UseToolGrant(tool, agent string, operators []int64, now tim
 	if len(operators) == 0 {
 		return ToolGrant{}, false, nil
 	}
-	args := []interface{}{tool, agent, now.Unix()}
-	for _, id := range operators {
-		args = append(args, id)
-	}
-	by := strings.TrimSuffix(strings.Repeat("?,", len(operators)), ",")
 	for attempt := 0; attempt < 3; attempt++ {
-		g, found, err := s.firstToolGrant(by, args, covers)
+		g, found, err := s.firstToolGrant(tool, agent, operators, now, covers)
 		if err != nil || !found {
 			return ToolGrant{}, false, err
 		}
@@ -109,12 +104,11 @@ func (s *StateStore) UseToolGrant(tool, agent string, operators []int64, now tim
 }
 
 // firstToolGrant is the live grant, expiring first, that covers accepts.
-func (s *StateStore) firstToolGrant(by string, args []interface{}, covers func(ToolGrant) bool) (ToolGrant, bool, error) {
+func (s *StateStore) firstToolGrant(tool, agent string, operators []int64, now time.Time, covers func(ToolGrant) bool) (ToolGrant, bool, error) {
 	rows, err := s.db.QueryContext(context.Background(),
 		`SELECT `+toolGrantColumns+` FROM tool_grants
 		 WHERE tool = ? AND (agent = '' OR agent = ?) AND revoked_at = 0 AND expires_at > ? AND uses < max_uses
-		 AND granted_by IN (`+by+`)
-		 ORDER BY expires_at, grant_id`, args...)
+		 ORDER BY expires_at, grant_id`, tool, agent, now.Unix())
 	if err != nil {
 		return ToolGrant{}, false, err
 	}
@@ -124,7 +118,7 @@ func (s *StateStore) firstToolGrant(by string, args []interface{}, covers func(T
 		if err != nil {
 			return ToolGrant{}, false, err
 		}
-		if covers == nil || covers(g) {
+		if slices.Contains(operators, g.GrantedBy) && (covers == nil || covers(g)) {
 			return g, true, nil
 		}
 	}

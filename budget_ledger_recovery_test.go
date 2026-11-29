@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -14,13 +15,13 @@ func TestBudgetRecoversWhenTheLedgerReadsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := st.DB()
-	if _, err := db.Exec(`ALTER TABLE budget_days RENAME TO budget_days_away`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `ALTER TABLE budget_days RENAME TO budget_days_away`); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.check(1000, 10); err == nil || !strings.Contains(err.Error(), "usage ledger unavailable") {
 		t.Fatalf("an unreadable ledger blocks the call: %v", err)
 	}
-	if _, err := db.Exec(`ALTER TABLE budget_days_away RENAME TO budget_days`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `ALTER TABLE budget_days_away RENAME TO budget_days`); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.check(1000, 10); err != nil {

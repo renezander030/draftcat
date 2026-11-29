@@ -115,7 +115,7 @@ func parseGrant(args string, gate config.ToolGateConfig, by int64, now time.Time
 			return statestore.ToolGrant{}, fmt.Errorf("an argument scope is arg=glob (got %q)", tok)
 		}
 		if err := config.CheckGlob(glob); err != nil {
-			return statestore.ToolGrant{}, fmt.Errorf("%s: %v", tok, err)
+			return statestore.ToolGrant{}, fmt.Errorf("%s: %w", tok, err)
 		}
 		if scope == nil {
 			scope = map[string]string{}

@@ -638,17 +638,19 @@ func (t *TGBot) apiCall(method string, payload map[string]interface{}) (json.Raw
 	body, _ := json.Marshal(payload)
 	waited := time.Duration(0)
 	for {
-		resp, err := tgClient.Post(
-			fmt.Sprintf("%s/bot%s/%s", telegramAPIBase, t.token, method),
-			"application/json",
-			bytes.NewReader(body),
-		)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+			fmt.Sprintf("%s/bot%s/%s", telegramAPIBase, t.token, method), bytes.NewReader(body))
+		if err != nil {
+			return nil, redactedError{err}
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := tgClient.Do(req)
 		if err != nil {
 			// The request URL embeds the bot token; transport errors quote it.
 			return nil, redactedError{err}
 		}
 		respBody, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		var result struct {
 			OK          bool            `json:"ok"`
@@ -659,7 +661,7 @@ func (t *TGBot) apiCall(method string, payload map[string]interface{}) (json.Raw
 				RetryAfter int `json:"retry_after"`
 			} `json:"parameters"`
 		}
-		json.Unmarshal(respBody, &result)
+		_ = json.Unmarshal(respBody, &result)
 		if result.OK {
 			return result.Result, nil
 		}
