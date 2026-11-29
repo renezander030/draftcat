@@ -1111,6 +1111,7 @@ func runPipeline(cfg *config.Config, pipeline config.PipelineConfig, budget *Bud
 		lastStep       string
 		lastKind       string
 		lastStepStart  time.Time
+		lastFields     map[string]interface{}
 		allDone        bool
 	)
 	defer func() {
@@ -1125,7 +1126,12 @@ func runPipeline(cfg *config.Config, pipeline config.PipelineConfig, budget *Bud
 		}
 		if !allDone && lastStep != "" {
 			stStatus := "skip"
+			// What the step had done when it stopped (an ai step's model,
+			// tokens and cost so far) stays on its span.
 			stFields := map[string]interface{}{}
+			for k, v := range lastFields {
+				stFields[k] = v
+			}
 			if err != nil {
 				stStatus = "error"
 				stFields["error"] = err.Error()
@@ -1173,6 +1179,7 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 		lastKind = step.Type
 		lastStepStart = time.Now()
 		stepFields := map[string]interface{}{}
+		lastFields = stepFields
 
 		select {
 		case <-ctx.Done():
@@ -1470,6 +1477,7 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				if errors.Is(err, errNoChoices) && r != nil && len(schema) > 0 && attempt < retries {
 					tokens += r.InputTokens + r.OutputTokens
 					cost += r.CostUSD
+					stepFields["model"], stepFields["tokens"], stepFields["cost_usd"] = r.Model, tokens, cost
 					log.Printf("[pipeline:%s][step:%s] OUTPUT_INVALID: no reply; output retry %d/%d",
 						pipeline.Name, step.Name, attempt+1, retries)
 					callPrompt = outputRetryPrompt(prompt, errors.New("it contained no reply"))
@@ -1493,6 +1501,7 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				}
 				tokens += resp.InputTokens + resp.OutputTokens
 				cost += resp.CostUSD
+				stepFields["model"], stepFields["tokens"], stepFields["cost_usd"] = resp.Model, tokens, cost
 
 				if len(schema) == 0 {
 					break
