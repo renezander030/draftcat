@@ -1874,7 +1874,7 @@ func (h *ChatHistory) Len() int {
 func handleCommand(cmd string, args string, from int64, bot *TGBot, sched *Scheduler, skills *skillsapi.SkillRegistry, cfg *config.Config, budget *BudgetTracker) {
 	switch cmd {
 	case "/grant", "/grants", "/ungrant":
-		_ = bot.Send(grantCommand(cmd, args, from, cfg.ToolGate, time.Now()))
+		_ = bot.Send(grantCommand(cmd, args, from, cfg.ToolGate, time.Now(), cfg.Telegram.Security.AllowedUsers...))
 	case "/freeze", "/unfreeze":
 		_ = bot.Send(freezeCommand(cmd, args, from, bot.security.AllowedUsers, time.Now()))
 	case "/cron":
@@ -2353,6 +2353,11 @@ func handleCron(args string, bot *TGBot, sched *Scheduler) {
 		// Show inline buttons for each pipeline
 		var buttons [][]map[string]string
 		for _, ps := range states {
+			// Reserve room for the longest callback prefix, "cron:resume:".
+			if len(ps.Name) > 52 {
+				msg += fmt.Sprintf("\n%s: buttons unavailable; pipeline names must be at most 52 bytes. Use /run or /cron pause, resume, set with the name.", ps.Name)
+				continue
+			}
 			if ps.Paused {
 				buttons = append(buttons, []map[string]string{
 					{"text": "Resume " + ps.Name, "callback_data": "cron:resume:" + ps.Name},
@@ -2366,7 +2371,12 @@ func handleCron(args string, bot *TGBot, sched *Scheduler) {
 				{"text": "Run " + ps.Name + " now", "callback_data": "cron:run:" + ps.Name},
 			})
 		}
-		bot.sendWithButtons(msg, buttons)
+		if len(buttons) == 0 {
+			_ = bot.Send(msg)
+		} else if _, err := bot.sendWithButtons(msg, buttons); err != nil {
+			log.Printf("[cron] keyboard failed: %v", err)
+			_ = bot.Send(msg + "\n[cron] Buttons unavailable; use /run or /cron pause, resume, set with a pipeline name.")
+		}
 		return
 	}
 

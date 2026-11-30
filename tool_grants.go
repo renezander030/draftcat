@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,7 +109,7 @@ func describeGrant(g statestore.ToolGrant, now time.Time) string {
 }
 
 // grantCommand answers /grant, /grants and /ungrant from operator `by`.
-func grantCommand(cmd, args string, by int64, gate config.ToolGateConfig, now time.Time) string {
+func grantCommand(cmd, args string, by int64, gate config.ToolGateConfig, now time.Time, operators ...int64) string {
 	if state == nil {
 		return "Grants need the state store."
 	}
@@ -131,9 +132,21 @@ func grantCommand(cmd, args string, by int64, gate config.ToolGateConfig, now ti
 		if len(list) == 0 {
 			return "No live grants."
 		}
-		lines := []string{"Live grants:"}
+		var live, ended []string
 		for _, g := range list {
-			lines = append(lines, describeGrant(g, now))
+			if slices.Contains(operators, g.GrantedBy) {
+				live = append(live, describeGrant(g, now))
+			} else {
+				ended = append(ended, fmt.Sprintf("%s  %s: ended (operator %d removed)", g.GrantID, g.Tool, g.GrantedBy))
+			}
+		}
+		lines := []string{"No live grants."}
+		if len(live) > 0 {
+			lines = append([]string{"Live grants:"}, live...)
+		}
+		if len(ended) > 0 {
+			lines = append(lines, "Ended grants:")
+			lines = append(lines, ended...)
 		}
 		return strings.Join(lines, "\n")
 	case "/ungrant":

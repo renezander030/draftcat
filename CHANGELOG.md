@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.1
+
+- Every tool-gate glob refuses a value containing a `..` path segment, including single-star, question-mark and character-class patterns. Validation also refuses a glob containing a literal `..` segment.
+- `approval_window` on a tool rule must be at least one second, matching the state store's whole-second expiry precision.
+- Validation's pipeline token-budget warning counts every possible output retry, including a skill's output schema and the default retry count.
+- Cost reservation adds the prompt-cache write premium only when the actual request carries a cache marker; unmarked calls keep their normal reservation.
+- `/grants` separates a removed operator's grants into an ended section instead of describing them as live.
+- A late relay callback returns `410 expired` after its gate times out. Recent expirations are retained for ten minutes, up to 1,024 gates; unknown and already-resolved approvals retain `409 already_resolved`.
+- `/cron` explains when a pipeline name exceeds the 52-byte keyboard limit, omits its buttons and keeps the other pipelines usable. A failed keyboard send logs the error and falls back to a text response.
+
 ## 0.16.0
 
 - An approval that timed out now writes its deny receipt (reason `approval timed out`), and a request the tool gate refuses without deciding writes a signed v2 receipt too (`decision: deny`, operator 0, `lifecycle: refused`, the reason in `policy`): malformed or unknown-field JSON, an invalid `action_id`, `mode`, `wait`, `precondition` or `expires_at`, no tool named, an `agent` that is not the caller token's name, an `action_id` bound to other data, and a consume refused while frozen, with another binding, a failed precondition or a permit already used. Responses are unchanged; a request without an accepted token writes none.

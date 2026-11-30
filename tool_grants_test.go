@@ -119,7 +119,7 @@ func TestStandingGrantScopeAndRevocation(t *testing.T) {
 	if _, r := postGate(t, g, `{"action_id":"s-2","tool":"send_email","agent":"inbox","args":{}}`); r.DecidedBy != "grant" {
 		t.Fatalf("the named agent is covered: %+v", r)
 	}
-	if !strings.Contains(grantCommand("/grants", "", 9, cfg.ToolGate, time.Now()), id) {
+	if !strings.Contains(grantCommand("/grants", "", 9, cfg.ToolGate, time.Now(), cfg.Telegram.Security.AllowedUsers...), id) {
 		t.Fatal("/grants lists the live grant")
 	}
 	if msg := grantCommand("/ungrant", id, 9, cfg.ToolGate, time.Now()); msg != "Grant "+id+" ended." {
