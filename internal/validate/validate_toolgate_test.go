@@ -77,8 +77,7 @@ func TestToolGate_DoubleStarGlobs(t *testing.T) {
 }
 
 // The glob findings, word for word: a malformed pattern with or without a **
-// segment, and a ** pattern with a .. segment of its own. A .. segment in a
-// pattern without ** is matched by path.Match as written, so it is no finding.
+// segment, and any pattern with a .. segment of its own.
 func TestToolGate_GlobFindingLines(t *testing.T) {
 	errs, warns := gateFindings(t, config.ToolGateConfig{Tools: []config.ToolRule{{
 		Name: "t", Args: map[string]config.ArgConstraint{
@@ -92,7 +91,8 @@ func TestToolGate_GlobFindingLines(t *testing.T) {
 	want := []string{
 		`tool_gate.tools[0].args.a_bad.glob: bad pattern "[unclosed"`,
 		`tool_gate.tools[0].args.b_bad_tree.glob: bad pattern "/work/repo/[src/**"`,
-		`tool_gate.tools[0].args.c_parent_tree.glob: pattern "/work/repo/../shared/**" has a .. segment, and a ** glob never matches a path with one`,
+		`tool_gate.tools[0].args.c_parent_tree.glob: pattern "/work/repo/../shared/**" has a .. segment, and a glob never matches a path with one`,
+		`tool_gate.tools[0].args.d_parent_star.glob: pattern "/work/repo/../shared/*" has a .. segment, and a glob never matches a path with one`,
 	}
 	if strings.Join(errs, "\n") != strings.Join(want, "\n") || len(warns) != 0 {
 		t.Fatalf("glob findings:\n got errors %q warnings %q\nwant errors %q", errs, warns, want)

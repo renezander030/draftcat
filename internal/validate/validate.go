@@ -541,6 +541,7 @@ func checkPipelines(cfg *config.Config, skills map[string]*skillsapi.SkillDef, s
 		}
 
 		aiSteps := 0
+		aiCalls := 0
 		for si, st := range p.Steps {
 			spath := fmt.Sprintf("%s.steps[%d:%s]", path, si, st.Name)
 			if st.Name == "" {
@@ -571,6 +572,14 @@ func checkPipelines(cfg *config.Config, skills map[string]*skillsapi.SkillDef, s
 				}
 			case "ai":
 				aiSteps++
+				aiCalls++
+				hasSchema := len(st.OutputSchema) > 0
+				if sk, ok := skills[st.Skill]; ok && len(sk.OutputSchema) > 0 {
+					hasSchema = true
+				}
+				if hasSchema {
+					aiCalls += st.OutputRetriesOrDefault()
+				}
 				checkOutputSchema(st.OutputSchema, spath, rep)
 				checkOutputRetries(st, skills, spath, rep)
 				if st.Skill == "" && st.Prompt == "" {
@@ -652,10 +661,10 @@ func checkPipelines(cfg *config.Config, skills map[string]*skillsapi.SkillDef, s
 
 		checkPipelineBudget(p, path, aiSteps, rep)
 
-		if cfg.Budgets.PerStepTokens > 0 && cfg.Budgets.PerPipelineTokens > 0 && aiSteps > 0 {
-			if cfg.Budgets.PerStepTokens*aiSteps > cfg.Budgets.PerPipelineTokens {
-				rep.warnf(path, "per_step_tokens × %d ai step(s) = %d exceeds per_pipeline_tokens = %d (pipeline may halt mid-run)",
-					aiSteps, cfg.Budgets.PerStepTokens*aiSteps, cfg.Budgets.PerPipelineTokens)
+		if cfg.Budgets.PerStepTokens > 0 && cfg.Budgets.PerPipelineTokens > 0 && aiCalls > 0 {
+			if cfg.Budgets.PerStepTokens*aiCalls > cfg.Budgets.PerPipelineTokens {
+				rep.warnf(path, "per_step_tokens × %d ai call(s), including output retries, = %d exceeds per_pipeline_tokens = %d (pipeline may halt mid-run)",
+					aiCalls, cfg.Budgets.PerStepTokens*aiCalls, cfg.Budgets.PerPipelineTokens)
 			}
 		}
 	}
@@ -874,8 +883,8 @@ func checkToolGate(cfg *config.Config, rep *validateReport) {
 			rep.warnf(p+".allow_grants", "tool %q never asks a human, so a grant never applies", t.Name)
 		}
 		if v := t.ApprovalWindow; v != "" {
-			if d, err := time.ParseDuration(v); err != nil || d <= 0 {
-				rep.errf(p+".approval_window", "must be a positive duration like 2m or 8h (got %q) — leave it out to use timeouts.operator_approval", v)
+			if d, err := time.ParseDuration(v); err != nil || d < time.Second {
+				rep.errf(p+".approval_window", "must be a duration of at least 1s like 2m or 8h (got %q) — leave it out to use timeouts.operator_approval", v)
 			}
 		}
 		if t.MaxCallsPerDay != nil && *t.MaxCallsPerDay < 1 {

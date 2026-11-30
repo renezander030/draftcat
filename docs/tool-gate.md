@@ -114,11 +114,11 @@ human even when the rule would allow the call silently (below).
 
 Values are compared in their string form: strings as-is, numbers without an
 exponent, booleans as `true`/`false`, anything structured as compact JSON.
-A glob with a `**` segment never matches a value with a `..` segment (between
+A glob never matches a value with a `..` segment (between
 `/` or `\`), so `src/**` does not let `src/../secrets` through; values are not
 cleaned before matching.
 `draftcat validate` refuses a regex that does not compile, a malformed glob, a
-`**` glob with a `..` segment of its own (it could never match), a
+glob with a `..` segment of its own (it could never match), a
 `min` above its `max`, a `review_above` at or above `max`, a negative
 `max_per_day`, and a constraint with no condition (almost always a typo'd key).
 
@@ -468,6 +468,8 @@ becomes `expired`; it is never resumed from an unprovable in-memory point.
 A rule's `approval_window` sets that tool's window in place of
 `timeouts.operator_approval`: short for a call nobody should approve an hour
 later, long for one that waits on a person who is not always at hand.
+The value must be at least `1s`: stored expiry timestamps have whole-second
+precision, so a shorter window can expire immediately.
 
 ```yaml
 timeouts:

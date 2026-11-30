@@ -191,6 +191,9 @@ gate counts distinct approver identities and resolves when the count is met.
 - `409` `{"status":"already_resolved"}` — the gate is closed. Idempotent: the
   relay may safely retry and will keep getting `409`.
 - `410` `{"status":"expired"}` — the gate timed out before the human answered.
+  Expired IDs remain recognizable for ten minutes after removal, up to 1,024
+  recent gates. After that bounded history is forgotten, they receive `409`
+  like unknown IDs. The expiry history is in memory and resets on restart.
 - `401` / `403` — signature, nonce, approver, or payload-hash check failed.
 
 A frame the gate cannot use (a body that is not JSON, a heartbeat, a `decision`

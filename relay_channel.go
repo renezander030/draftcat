@@ -42,7 +42,37 @@ type RelayChannel struct {
 
 	mu      sync.Mutex
 	pending map[string]*relayGate // approval_id -> live gate
+	expired map[string]*relayGate // approval_id -> recent expired gate, for authenticated late callbacks
 	srv     *http.Server
+}
+
+// retireGate forgets live state while preserving a bounded history of expirations.
+func (r *RelayChannel) retireGate(approvalID string, deadline, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	gate := r.pending[approvalID]
+	delete(r.pending, approvalID)
+	for id, old := range r.expired {
+		if !now.Before(old.pending.ExpiresAt.Add(10 * time.Minute)) {
+			delete(r.expired, id)
+		}
+	}
+	if gate != nil && !now.Before(deadline) {
+		if r.expired == nil {
+			r.expired = make(map[string]*relayGate)
+		}
+		// Keep recent expirations without an unbounded history or timer.
+		if len(r.expired) >= 1024 {
+			var oldest string
+			for id, old := range r.expired {
+				if oldest == "" || old.pending.ExpiresAt.Before(r.expired[oldest].pending.ExpiresAt) {
+					oldest = id
+				}
+			}
+			delete(r.expired, oldest)
+		}
+		r.expired[approvalID] = gate
+	}
 }
 
 // relayGate is one dispatched approval awaiting decisions. Quorum is collected
@@ -242,11 +272,7 @@ func (r *RelayChannel) SendForQuorumApproval(ctx context.Context, draft string, 
 	r.mu.Lock()
 	r.pending[approvalID] = gate
 	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		delete(r.pending, approvalID)
-		r.mu.Unlock()
-	}()
+	defer func() { r.retireGate(approvalID, deadline, time.Now()) }()
 
 	// Budget context rides the envelope so the human decides with the run's
 	// spend in front of them; a relay that ignores it loses nothing.
@@ -333,6 +359,11 @@ func (r *RelayChannel) handleDecision(w http.ResponseWriter, req *http.Request) 
 
 	r.mu.Lock()
 	gate, live := r.pending[d.ApprovalID]
+	if !live {
+		if old := r.expired[d.ApprovalID]; old != nil && time.Now().Before(old.pending.ExpiresAt.Add(10*time.Minute)) {
+			gate, live = old, true
+		}
+	}
 	r.mu.Unlock()
 	if !live {
 		// Either already resolved or never existed. Both are a 409 so a retry
