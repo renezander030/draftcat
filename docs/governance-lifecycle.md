@@ -28,7 +28,16 @@ models:
 
 The maximum cost of a call is `(input estimate × cost_per_1k_input + max_tokens × cost_per_1k_output) / 1000`. The input estimate is one token per three prompt bytes, rounded up, and `max_tokens` is the effective completion limit of the call (the model's `max_tokens`, 2048 when unset, lowered by `per_step_tokens`). The reservation is written into the same admission statement as the pending usage row, so concurrent callers and separate instances on one database cannot jointly overshoot the cap; it persists with the pending row across a restart, and settlement replaces it with the actual cost. A refused call fails with `BUDGET_BLOCKED: daily cost limit ... would be exceeded with this call's maximum cost ...`.
 
-A model without `cost_per_1k_input` and `cost_per_1k_output` reserves nothing, so its calls stop on settled spend as without the key; `draftcat validate` warns when a capped role uses such a model, and when the key is set without a cap. The same key under `pipelines[].budget` applies the reservation to that pipeline's `per_day_cost`.
+A model without `cost_per_1k_input` and `cost_per_1k_output` reserves nothing, so its calls stop on settled spend as without the key; `draftcat validate` warns when a capped role uses such a model (a model marked `free: true` is not named), and when the key is set without a cap. The same key under `pipelines[].budget` applies the reservation to that pipeline's `per_day_cost`.
+
+A model that costs nothing per call (a local model, a free tier) can be marked `free: true`. Its calls are admitted after `per_day_cost`, `per_pipeline_cost` or a pipeline's `per_day_cost` is reached, so free work keeps running when the paid budget is spent; the token caps still apply to it, and any cost the provider reports for it still counts toward the day. `draftcat validate` refuses `free: true` on a model with a `cost_per_1k_input` or `cost_per_1k_output`.
+
+```yaml
+models:
+  local:
+    model: llama3.1:8b
+    free: true
+```
 
 ### Per-pipeline daily caps
 
@@ -112,4 +121,4 @@ The existing flat `output_schema` supports `int`, `number`, `bool`, and `string`
 
 Integer fields require mathematical integers, so `1.0` and `1e3` are valid while `1.5` is rejected. JSON numeric tokens and YAML schema numeric values are compared without a float64 round trip. Duplicate keys, trailing content, non-object output, unsupported constraints, malformed definitions, and non-scalar enum values are rejected. Startup validation checks schemas from both prompt skills and inline pipeline steps. This is Draftcat's flat schema contract; full JSON Schema keywords are not supported.
 
-A reply that fails the schema is asked for again with the validation error appended to the prompt. The error names only schema fields from the config, never the rejected reply. Each retry is a separate provider call: model policy checks its input and output, budget admission and settlement apply to it, and a refused admission ends the step without sending it. `output_retries` on an ai step sets how many retries follow the first call: omitted means 1, `0` fails on the first invalid reply, and startup validation rejects values outside 0 to 3. A schema that does not check is never retried. `draftcat test` validates the fixture text once.
+A reply that fails the schema is asked for again with the validation error appended to the prompt. A paid reply that carries no message at all (`choices` empty) counts as an invalid reply too: its usage is settled and it is asked for again the same way. The error names only schema fields from the config, never the rejected reply. Each retry is a separate provider call: model policy checks its input and output, budget admission and settlement apply to it, and a refused admission ends the step without sending it. `output_retries` on an ai step sets how many retries follow the first call: omitted means 1, `0` fails on the first invalid reply, and startup validation rejects values outside 0 to 3. A schema that does not check is never retried. `draftcat test` validates the fixture text once.

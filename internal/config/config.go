@@ -309,6 +309,12 @@ type ModelConfig struct {
 	// that only pays the write. Applies to anthropic/ models on OpenRouter;
 	// any other model or provider is sent the plain prompt as before.
 	PromptCache bool `yaml:"prompt_cache"`
+	// Free marks a model that costs nothing per call (a local model, a free
+	// tier). Its calls are admitted after a cost cap is reached, so free work
+	// keeps running when the paid budget is spent; token caps still apply and
+	// any cost the provider reports still counts. A free model carries no
+	// per-1k price.
+	Free bool `yaml:"free"`
 }
 
 // IsAnthropic reports whether the model id names an Anthropic model on
@@ -1157,8 +1163,8 @@ func (c ArgConstraint) Check(v interface{}, present bool) (bool, string) {
 	}
 	if c.Glob != "" {
 		ok, err := MatchGlob(c.Glob, s)
-		if err == nil && !ok && hasDoubleStar(c.Glob) && hasParentSegment(s) {
-			return false, fmt.Sprintf("%q has a .. segment, which a ** glob never matches", clip(s))
+		if err == nil && !ok && hasParentSegment(s) {
+			return false, fmt.Sprintf("%q has a .. segment, which a glob never matches", clip(s))
 		}
 		if err != nil || !ok {
 			return false, fmt.Sprintf("%q does not match glob %q", clip(s), c.Glob)

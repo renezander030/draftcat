@@ -446,11 +446,15 @@ func providerCallLLM(ctx context.Context, cfg *config.Config, role string, promp
 		Attempts:         attempts,
 	}
 	if len(result.Choices) == 0 {
-		return completion, fmt.Errorf("LLM returned no choices")
+		return completion, errNoChoices
 	}
 	completion.Text = result.Choices[0].Message.Content
 	return completion, nil
 }
+
+// errNoChoices is a paid reply that carries no message. Its usage is settled
+// like any reply's, and a step with output_retries asks again.
+var errNoChoices = errors.New("LLM returned no choices")
 
 // --- Operator Channel Interface ---
 // Each channel (TG, Slack, etc.) implements this interface.
@@ -480,7 +484,28 @@ type OperatorDecision struct {
 	Text       string // adjustment text for "adjust"; the operator's reason for "skip" (may be empty)
 	ApproverID int64  // user id that approved (only if Action == "approve"); 0 if unknown
 	DeciderID  int64  // user id that skipped or adjusted; 0 if unknown
+	// AllowFor is set when the operator approved with "Approve + allow 1h":
+	// the same call is allowed again for that long. Only a prompt that
+	// offered it (withAllowOffer) can return it.
+	AllowFor time.Duration
 }
+
+// allowOfferKey marks an approval prompt that may offer "Approve + allow".
+type allowOfferKey struct{}
+
+// withAllowOffer lets the prompt offer approving the same call again for d.
+func withAllowOffer(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, allowOfferKey{}, d)
+}
+
+// allowOffer is the offer withAllowOffer put on ctx, or 0.
+func allowOffer(ctx context.Context) time.Duration {
+	d, _ := ctx.Value(allowOfferKey{}).(time.Duration)
+	return d
+}
+
+// approveAllowData is the callback of the "Approve + allow" button.
+const approveAllowData = "approve_allow"
 
 // QuorumDecision is the outcome of an N-of-M approval gate.
 type QuorumDecision struct {
@@ -566,6 +591,19 @@ var skipReasonWait = 10 * time.Minute
 
 // approvalButtons is the keyboard on every approval message. The update pump
 // reads its callback data to tell an approval tap from a command tap.
+// shortDuration prints 1h for an hour, 1h30m for ninety minutes and 30m for
+// half an hour: Duration.String without its zero trailing units.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
 func approvalButtons() [][]map[string]string {
 	return [][]map[string]string{
 		{
@@ -604,29 +642,54 @@ func (t *TGBot) apiCall(method string, payload map[string]interface{}) (json.Raw
 		return t.api(method, payload)
 	}
 	body, _ := json.Marshal(payload)
-	resp, err := tgClient.Post(
-		fmt.Sprintf("%s/bot%s/%s", telegramAPIBase, t.token, method),
-		"application/json",
-		bytes.NewReader(body),
-	)
-	if err != nil {
-		// The request URL embeds the bot token; transport errors quote it.
-		return nil, redactedError{err}
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	waited := time.Duration(0)
+	for {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+			fmt.Sprintf("%s/bot%s/%s", telegramAPIBase, t.token, method), bytes.NewReader(body))
+		if err != nil {
+			return nil, redactedError{err}
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := tgClient.Do(req)
+		if err != nil {
+			// The request URL embeds the bot token; transport errors quote it.
+			return nil, redactedError{err}
+		}
+		respBody, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
 
-	var result struct {
-		OK          bool            `json:"ok"`
-		Description string          `json:"description"`
-		Result      json.RawMessage `json:"result"`
-	}
-	json.Unmarshal(respBody, &result)
-	if !result.OK {
+		var result struct {
+			OK          bool            `json:"ok"`
+			ErrorCode   int             `json:"error_code"`
+			Description string          `json:"description"`
+			Result      json.RawMessage `json:"result"`
+			Parameters  struct {
+				RetryAfter int `json:"retry_after"`
+			} `json:"parameters"`
+		}
+		_ = json.Unmarshal(respBody, &result)
+		if result.OK {
+			return result.Result, nil
+		}
+		// Telegram's flood control says how long to wait. Wait that long and
+		// send again, up to tgMaxRetryWait in all, so an approval prompt is
+		// delayed rather than lost.
+		if wait := time.Duration(result.Parameters.RetryAfter) * time.Second; (result.ErrorCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusTooManyRequests) &&
+			wait > 0 && waited+wait <= tgMaxRetryWait {
+			log.Printf("[telegram] %s rate limited, retrying in %s", method, wait)
+			tgSleep(wait)
+			waited += wait
+			continue
+		}
 		return nil, fmt.Errorf("TG %s failed: %s", method, result.Description)
 	}
-	return result.Result, nil
 }
+
+// tgMaxRetryWait bounds how long one Telegram call waits out flood control.
+const tgMaxRetryWait = 30 * time.Second
+
+// tgSleep is time.Sleep; tests replace it.
+var tgSleep = time.Sleep
 
 func (t *TGBot) Send(text string) error {
 	_, err := t.apiCall("sendMessage", map[string]interface{}{
@@ -700,6 +763,12 @@ func (t *TGBot) Name() string { return channels.Telegram }
 // each consume the other's taps.
 func (t *TGBot) SendForApproval(ctx context.Context, draft string, approvers []int64) (OperatorDecision, error) {
 	buttons := approvalButtons()
+	allowFor := allowOffer(ctx)
+	if allowFor > 0 {
+		buttons = append(buttons, []map[string]string{
+			{"text": "Approve + allow " + shortDuration(allowFor), "callback_data": approveAllowData},
+		})
+	}
 
 	w, err := t.sendApprovalPrompt(draft, buttons)
 	if err != nil {
@@ -759,6 +828,15 @@ func (t *TGBot) SendForApproval(ctx context.Context, draft string, approvers []i
 					t.answerCallback(cb.ID, "Skipped")
 					t.editButtons(msgID, draft+"\n\n[Skipped]", nil)
 					return OperatorDecision{Action: "skip", DeciderID: cb.From.ID}, nil
+				case approveAllowData:
+					if allowFor <= 0 {
+						t.answerCallback(cb.ID, "")
+						continue
+					}
+					label := "Approved, allowed for " + shortDuration(allowFor)
+					t.answerCallback(cb.ID, label)
+					t.editButtons(msgID, draft+"\n\n["+label+"]", nil)
+					return OperatorDecision{Action: "approve", ApproverID: cb.From.ID, AllowFor: allowFor}, nil
 				case "skip_reason":
 					t.answerCallback(cb.ID, "Send the reason as a text message")
 					// The skip is decided now; only the reason is outstanding.
@@ -1041,6 +1119,7 @@ func runPipeline(cfg *config.Config, pipeline config.PipelineConfig, budget *Bud
 		lastStep       string
 		lastKind       string
 		lastStepStart  time.Time
+		lastFields     map[string]interface{}
 		allDone        bool
 	)
 	defer func() {
@@ -1055,7 +1134,12 @@ func runPipeline(cfg *config.Config, pipeline config.PipelineConfig, budget *Bud
 		}
 		if !allDone && lastStep != "" {
 			stStatus := "skip"
+			// What the step had done when it stopped (an ai step's model,
+			// tokens and cost so far) stays on its span.
 			stFields := map[string]interface{}{}
+			for k, v := range lastFields {
+				stFields[k] = v
+			}
 			if err != nil {
 				stStatus = "error"
 				stFields["error"] = err.Error()
@@ -1103,6 +1187,7 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 		lastKind = step.Type
 		lastStepStart = time.Now()
 		stepFields := map[string]interface{}{}
+		lastFields = stepFields
 
 		select {
 		case <-ctx.Done():
@@ -1397,6 +1482,18 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// a retry keeps the same fixed instructions first, so it reads them from the prompt cache too
 				r, err := callLLM(withStablePrefix(aiCtx, stable), cfg, role, callPrompt, budget)
 				aiCancel()
+				if errors.Is(err, errNoChoices) && r != nil {
+					// An empty reply is paid for: its usage counts on the step either way.
+					tokens += r.InputTokens + r.OutputTokens
+					cost += r.CostUSD
+					stepFields["model"], stepFields["tokens"], stepFields["cost_usd"] = r.Model, tokens, cost
+				}
+				if errors.Is(err, errNoChoices) && r != nil && len(schema) > 0 && attempt < retries {
+					log.Printf("[pipeline:%s][step:%s] OUTPUT_INVALID: no reply; output retry %d/%d",
+						pipeline.Name, step.Name, attempt+1, retries)
+					callPrompt = outputRetryPrompt(prompt, errors.New("it contained no reply"))
+					continue
+				}
 				if err != nil {
 					if attempt > 0 {
 						return fmt.Errorf("[step:%s] LLM call failed on output retry %d/%d: %w", step.Name, attempt, retries, err)
@@ -1415,6 +1512,7 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				}
 				tokens += resp.InputTokens + resp.OutputTokens
 				cost += resp.CostUSD
+				stepFields["model"], stepFields["tokens"], stepFields["cost_usd"] = resp.Model, tokens, cost
 
 				if len(schema) == 0 {
 					break
@@ -1874,7 +1972,7 @@ func (h *ChatHistory) Len() int {
 func handleCommand(cmd string, args string, from int64, bot *TGBot, sched *Scheduler, skills *skillsapi.SkillRegistry, cfg *config.Config, budget *BudgetTracker) {
 	switch cmd {
 	case "/grant", "/grants", "/ungrant":
-		_ = bot.Send(grantCommand(cmd, args, from, cfg.ToolGate, time.Now()))
+		_ = bot.Send(grantCommand(cmd, args, from, cfg.ToolGate, time.Now(), cfg.Telegram.Security.AllowedUsers...))
 	case "/freeze", "/unfreeze":
 		_ = bot.Send(freezeCommand(cmd, args, from, bot.security.AllowedUsers, time.Now()))
 	case "/cron":
@@ -2353,6 +2451,11 @@ func handleCron(args string, bot *TGBot, sched *Scheduler) {
 		// Show inline buttons for each pipeline
 		var buttons [][]map[string]string
 		for _, ps := range states {
+			// Reserve room for the longest callback prefix, "cron:resume:".
+			if len(ps.Name) > 52 {
+				msg += fmt.Sprintf("\n%s: buttons unavailable; pipeline names must be at most 52 bytes. Use /run or /cron pause, resume, set with the name.", ps.Name)
+				continue
+			}
 			if ps.Paused {
 				buttons = append(buttons, []map[string]string{
 					{"text": "Resume " + ps.Name, "callback_data": "cron:resume:" + ps.Name},
@@ -2366,7 +2469,12 @@ func handleCron(args string, bot *TGBot, sched *Scheduler) {
 				{"text": "Run " + ps.Name + " now", "callback_data": "cron:run:" + ps.Name},
 			})
 		}
-		bot.sendWithButtons(msg, buttons)
+		if len(buttons) == 0 {
+			_ = bot.Send(msg)
+		} else if _, err := bot.sendWithButtons(msg, buttons); err != nil {
+			log.Printf("[cron] keyboard failed: %v", err)
+			_ = bot.Send(msg + "\n[cron] Buttons unavailable; use /run or /cron pause, resume, set with a pipeline name.")
+		}
 		return
 	}
 

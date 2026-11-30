@@ -8,20 +8,21 @@ import (
 )
 
 // MatchGlob reports whether value matches a tool-gate glob. A pattern without
-// a ** segment is path.Match exactly: * and ? never cross a /, [...] is a
+// a ** segment uses path.Match: * and ? never cross a /, [...] is a
 // class. A segment that is exactly ** matches whole segments at any depth:
 // zero or more in front of or between other segments (src/**/*.go matches
 // src/main.go), one or more at the end (src/** is everything inside src/, not
 // src itself). Every other segment of such a pattern is a path.Match pattern
 // for one segment, so ** elsewhere in a segment is two *s, as before.
 //
-// A pattern with a ** segment never matches a value with a .. segment
+// A glob never matches a value with a .. segment
 // (between / or \), so a rule for a directory tree cannot be walked out of
 // with src/../secrets. The value is not cleaned: . and empty segments are
 // matched as written. A malformed pattern returns path.ErrBadPattern.
 func MatchGlob(pattern, value string) (bool, error) {
 	if !hasDoubleStar(pattern) {
-		return path.Match(pattern, value)
+		matched, err := path.Match(pattern, value)
+		return matched && !hasParentSegment(value), err
 	}
 	segs := strings.Split(pattern, "/")
 	for _, s := range segs {
@@ -58,15 +59,15 @@ func MatchGlob(pattern, value string) (bool, error) {
 }
 
 // CheckGlob reports what draftcat validate refuses in a tool-gate glob: a
-// pattern MatchGlob cannot read, or a ** pattern with a .. segment of its own,
+// pattern MatchGlob cannot read, or a pattern with a .. segment of its own,
 // which could never match. nil means every value is matched against it as
 // MatchGlob describes.
 func CheckGlob(pattern string) error {
 	if _, err := MatchGlob(pattern, ""); err != nil {
 		return fmt.Errorf("bad pattern %q", pattern)
 	}
-	if hasDoubleStar(pattern) && hasParentSegment(pattern) {
-		return fmt.Errorf("pattern %q has a .. segment, and a ** glob never matches a path with one", pattern)
+	if hasParentSegment(pattern) {
+		return fmt.Errorf("pattern %q has a .. segment, and a glob never matches a path with one", pattern)
 	}
 	return nil
 }

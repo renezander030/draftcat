@@ -166,6 +166,16 @@ type toolTicket struct {
 	decidedAt time.Time
 	resp      ToolCallResponse
 	cancel    context.CancelFunc
+	// refused is set when the operator said no. A timeout or a failed channel
+	// leaves it unset: silence is not a refusal, so the repeat guard asks again.
+	refused bool
+}
+
+// wasRefused reports whether the operator refused this call.
+func (t *toolTicket) wasRefused() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.refused
 }
 
 func (t *toolTicket) result() (ToolCallResponse, bool) {
@@ -414,7 +424,9 @@ func (g *toolGate) HandleCall(w http.ResponseWriter, r *http.Request) {
 	// A standing grant stands in for the operator on a plain require_approval
 	// ask. It is taken while the cap lock is held, so a grant cannot carry a
 	// call past a daily total the rules just checked.
-	if verdict.Grantable {
+	// An operator's refusal of this exact call outranks a grant: the call goes
+	// on to the repeat guard, which answers with that refusal.
+	if verdict.Grantable && !g.recentlyRefused(req) {
 		if gv, approver, ok := g.grantVerdict(req); ok {
 			verdict, req.approverID = gv, approver
 		}
@@ -773,6 +785,27 @@ func repeatKey(req ToolCallRequest) string {
 	return req.Agent + "\x00" + req.Tool + "\x00" + req.argsHash
 }
 
+// recentlyRefused reports whether the operator refused this exact call (same
+// agent, tool and arguments) inside repeat_window.
+func (g *toolGate) recentlyRefused(req ToolCallRequest) bool {
+	window := g.cfg.ToolGate.RepeatWindowOrDefault()
+	if window <= 0 {
+		return false
+	}
+	g.mu.Lock()
+	e := g.recent[repeatKey(req)]
+	var tk *toolTicket
+	if e != nil && g.now().Sub(e.last) <= window {
+		tk = e.ticket
+	}
+	g.mu.Unlock()
+	if tk == nil {
+		return false
+	}
+	resp, decided := tk.result()
+	return decided && resp.Decision == "deny" && tk.wasRefused()
+}
+
 // repeatCheck consults the gate's memory of this exact call. It returns:
 //
 //   - (ticket, _, false) when an identical call is still being decided — the
@@ -812,6 +845,10 @@ func (g *toolGate) repeatCheck(req ToolCallRequest, rule config.ToolRule) (*tool
 	ago := now.Sub(tk.decidedAt).Round(time.Second)
 	switch resp.Decision {
 	case "deny":
+		if !tk.wasRefused() {
+			// The operator did not answer, or the channel failed: ask again.
+			break
+		}
 		reason := fmt.Sprintf("repeat of a call denied %s ago (%s) — not asking again inside repeat_window", ago, resp.Reason)
 		log.Printf("[tool-gate] DENY %s (repeat guard: denied %s ago) agent=%q", req.Tool, ago, req.Agent)
 
@@ -869,6 +906,11 @@ func (g *toolGate) askHuman(parent context.Context, tk *toolTicket, req ToolCall
 	}
 	tk.cancel = cancel
 	tk.mu.Unlock()
+	if verdict.Grantable && state != nil {
+		// A call asked only because the rule requires approval may be
+		// approved together with the same call for the next hour.
+		ctx = withAllowOffer(ctx, allowSameCallFor)
+	}
 	dec, derr := g.ch.SendForApproval(ctx, draft, nil)
 	if err := state.ResolveApproval(pendingID); err != nil {
 		g.updateTicket(tk.ID, unavailableToolResponse(tk.ID))
@@ -888,6 +930,9 @@ func (g *toolGate) askHuman(parent context.Context, tk *toolTicket, req ToolCall
 		resp.Reason = "approval timed out — the gate denies rather than assumes yes"
 	case dec.Action == "approve":
 		resp.Decision, resp.Reason = "allow", "operator approved"
+		if dec.AllowFor > 0 && verdict.Grantable {
+			resp.Reason += g.allowSameCall(req, dec)
+		}
 	default:
 		resp.trip = true
 	}
@@ -1161,6 +1206,11 @@ func (g *toolGate) finishAction(req ToolCallRequest, resp ToolCallResponse) Tool
 		g.tickets[tk.ID] = tk
 	}
 	g.mu.Unlock()
+	if countTrip {
+		tk.mu.Lock()
+		tk.refused = true
+		tk.mu.Unlock()
+	}
 	g.updateTicket(req.ActionID, resp)
 	return resp
 }

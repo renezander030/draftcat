@@ -114,11 +114,11 @@ human even when the rule would allow the call silently (below).
 
 Values are compared in their string form: strings as-is, numbers without an
 exponent, booleans as `true`/`false`, anything structured as compact JSON.
-A glob with a `**` segment never matches a value with a `..` segment (between
+A glob never matches a value with a `..` segment (between
 `/` or `\`), so `src/**` does not let `src/../secrets` through; values are not
 cleaned before matching.
 `draftcat validate` refuses a regex that does not compile, a malformed glob, a
-`**` glob with a `..` segment of its own (it could never match), a
+glob with a `..` segment of its own (it could never match), a
 `min` above its `max`, a `review_above` at or above `max`, a negative
 `max_per_day`, and a constraint with no condition (almost always a typo'd key).
 
@@ -468,6 +468,8 @@ becomes `expired`; it is never resumed from an unprovable in-memory point.
 A rule's `approval_window` sets that tool's window in place of
 `timeouts.operator_approval`: short for a call nobody should approve an hour
 later, long for one that waits on a person who is not always at hand.
+The value must be at least `1s`: stored expiry timestamps have whole-second
+precision, so a shorter window can expire immediately.
 
 ```yaml
 timeouts:
@@ -581,8 +583,11 @@ decision on an identical call — same `agent`, same `tool`, same argument hash:
 - an identical call **still being decided** joins the open prompt and receives
   the same decision (and the same `approval_id`), so a harness that retries a
   timed-out request does not page the operator twice;
-- a call the operator or a rule **denied** is denied again without asking,
-  `decided_by: repeat-guard`, `rule: repeat_window`;
+- a call the operator **refused** is denied again without asking,
+  `decided_by: repeat-guard`, `rule: repeat_window`, and a standing grant does
+  not release it either, even one issued after the refusal;
+- a call whose approval **timed out**, or whose prompt could not be sent, is
+  asked again: silence is not a refusal;
 - a call the operator **approved** is asked again by default — approving one
   send does not approve the next, because the next one has the same side
   effect. A rule may opt in with `remember_approval: true` for tools whose
@@ -631,6 +636,7 @@ its calls from the Telegram operator chat:
 ```
 /grant send_email 2h 20           # the next 20 calls within 2 hours
 /grant send_email 30m 5 inbox     # only for agent "inbox"
+/grant send_email 1h 10 to=*@example.com   # only calls whose `to` matches
 /grants                           # live grants: uses left, time left, who issued them
 /ungrant g_3f9a1c22e0b4           # end one now
 ```
@@ -642,8 +648,23 @@ operator who issued it and the use it took (`standing grant g_3f9a1c22e0b4 by
 operator 111111, use 3 of 20`). The earliest-expiring grant that covers the
 call is used, and each use is taken once even under concurrent calls.
 
+`arg=glob` after the other fields narrows a grant to calls whose argument
+matches, with the same glob matching as an `args` constraint; up to 8 arguments
+may be named, and a call that lacks one of them is not covered. `/grants`
+shows the scope (`only to=*@example.com`).
+
+A tool-call prompt for a rule with `allow_grants` also carries an **Approve +
+allow 1h** button on Telegram. It approves the call and stores a grant for the
+same call only (same agent, tool and argument hash) for the next hour, issued
+by the operator who tapped it; `/grants` lists it as `only the same arguments`
+and `/ungrant` ends it. A call with other arguments still reaches a human. The
+button is offered only where a grant could answer the call, never on a
+high-risk tool or a call asked about for its arguments or a daily total.
+
 A grant does not cover:
 
+- a call outside the grant's own argument scope, or the operator's refusal
+  of that exact call inside `repeat_window`;
 - a call with arguments outside the rule, or past a `max_per_day` total or
   `max_calls_per_day` — those still reach a human (`review_above` never
   applies on a rule with `require_approval`, which already asks every time);

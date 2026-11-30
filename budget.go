@@ -14,12 +14,16 @@ import (
 // BudgetTracker shares the daily ledger and admission gate, while each run owns
 // its pipeline totals. Cost caps remain stop thresholds checked between calls.
 type BudgetTracker struct {
-	mu                 sync.Mutex
-	gateOnce           sync.Once
-	gate               chan struct{}
-	parent             *BudgetTracker
-	store              *statestore.StateStore
-	stateErr           error
+	mu       sync.Mutex
+	gateOnce sync.Once
+	gate     chan struct{}
+	parent   *BudgetTracker
+	store    *statestore.StateStore
+	stateErr error
+	// readFailed marks a stateErr that came from reading the ledger. The next
+	// successful read clears it; a failed write or invalid usage stays until
+	// restart, because then the ledger may be missing usage.
+	readFailed         bool
 	unsettled          int
 	tokensUsedToday    int
 	tokensUsedPipeline int
@@ -60,6 +64,25 @@ func (b *BudgetTracker) attachStore(store *statestore.StateStore) error {
 	return r.stateErr
 }
 
+// readFail records a failed ledger read. It never replaces a write failure.
+func (r *BudgetTracker) readFail(err error) {
+	if r.stateErr == nil || r.readFailed {
+		r.stateErr, r.readFailed = err, true
+	}
+}
+
+// readOK lifts the block a failed read set, once the ledger reads again.
+func (r *BudgetTracker) readOK() {
+	if r.readFailed {
+		r.stateErr, r.readFailed = nil, false
+	}
+}
+
+// writeFail records usage the ledger could not take, which blocks until restart.
+func (r *BudgetTracker) writeFail(err error) {
+	r.stateErr, r.readFailed = err, false
+}
+
 func (b *BudgetTracker) refreshLocked(now time.Time) {
 	r := b.root()
 	now = now.UTC()
@@ -74,9 +97,10 @@ func (b *BudgetTracker) refreshLocked(now time.Time) {
 	if r.store != nil {
 		d, err := r.store.BudgetDay(context.Background(), now)
 		if err != nil {
-			r.stateErr = err
+			r.readFail(err)
 			return
 		}
+		r.readOK()
 		r.tokensUsedToday = d.Tokens
 		r.costToday = d.Cost
 		r.callsToday = d.Calls
@@ -153,7 +177,7 @@ func (b *BudgetTracker) CheckCost(dayLimit, pipelineLimit float64) error {
 func (b *BudgetTracker) recordUsageLocked(tokens int, cost float64) {
 	r := b.root()
 	if tokens < 0 || !validCost(cost) || tokens > int(^uint(0)>>1)-r.tokensUsedToday || tokens > int(^uint(0)>>1)-b.tokensUsedPipeline || !validCost(r.costToday+cost) || !validCost(b.costPipeline+cost) {
-		r.stateErr = fmt.Errorf("invalid provider usage")
+		r.writeFail(fmt.Errorf("invalid provider usage"))
 		return
 	}
 	r.tokensUsedToday += tokens
@@ -171,8 +195,10 @@ func (b *BudgetTracker) record(tokens int) {
 	defer r.mu.Unlock()
 	r.refreshLocked(time.Now())
 	b.recordUsageLocked(tokens, 0)
-	if r.stateErr == nil && r.store != nil {
-		r.stateErr = r.store.AddBudgetUsage(context.Background(), time.Now(), tokens, 0, 0, 0)
+	if (r.stateErr == nil || r.readFailed) && r.store != nil {
+		if err := r.store.AddBudgetUsage(context.Background(), time.Now(), tokens, 0, 0, 0); err != nil {
+			r.writeFail(err)
+		}
 	}
 }
 
@@ -182,8 +208,10 @@ func (b *BudgetTracker) RecordCost(cost float64) {
 	defer r.mu.Unlock()
 	r.refreshLocked(time.Now())
 	b.recordUsageLocked(0, cost)
-	if r.stateErr == nil && r.store != nil {
-		r.stateErr = r.store.AddBudgetUsage(context.Background(), time.Now(), 0, cost, 0, 0)
+	if (r.stateErr == nil || r.readFailed) && r.store != nil {
+		if err := r.store.AddBudgetUsage(context.Background(), time.Now(), 0, cost, 0, 0); err != nil {
+			r.writeFail(err)
+		}
 	}
 }
 
@@ -216,7 +244,9 @@ func (b *BudgetTracker) acquire(ctx context.Context) error {
 }
 func (b *BudgetTracker) release() { <-b.root().gate }
 
-func (b *BudgetTracker) admit(ctx context.Context, cfg *config.Config, requested int, model string, worstCase float64) (string, error) {
+// admit admits one model call against the caps. A free model's call is not
+// held to the cost caps, only to the token caps.
+func (b *BudgetTracker) admit(ctx context.Context, cfg *config.Config, requested int, model string, free bool, worstCase float64) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -231,17 +261,24 @@ func (b *BudgetTracker) admit(ctx context.Context, cfg *config.Config, requested
 		b.pipelineCostLimit = cfg.Budgets.PerPipelineCost
 		pipelineCost = b.pipelineCostLimit
 	}
-	if err := b.checkLocked(cfg.Budgets.PerDayTokens, requested, r.dayCostLimit, pipelineCost); err != nil {
+	dayCost := r.dayCostLimit
+	if free {
+		dayCost, pipelineCost = 0, 0
+	}
+	if err := b.checkLocked(cfg.Budgets.PerDayTokens, requested, dayCost, pipelineCost); err != nil {
 		return "", err
 	}
 	pipeline := pipelineFromContext(ctx)
 	caps := cfg.PipelineBudget(pipeline)
+	if free {
+		caps.PerDayCost = 0
+	}
 	if caps.Capped() {
 		if err := b.checkPipelineDayLocked(ctx, pipeline, caps, requested, worstCase); err != nil {
 			return "", err
 		}
 	}
-	reserve := costReservation(cfg.Budgets.ReserveMaxCost, r.dayCostLimit, worstCase)
+	reserve := costReservation(cfg.Budgets.ReserveMaxCost, dayCost, worstCase)
 	pipelineReserve := costReservation(caps.ReserveMaxCost, caps.PerDayCost, worstCase)
 	if reserve > 0 {
 		if r.costToday+reserve > r.dayCostLimit {
@@ -251,7 +288,7 @@ func (b *BudgetTracker) admit(ctx context.Context, cfg *config.Config, requested
 	id := newRunID(time.Now())
 	if r.store != nil {
 		label := statestore.UsageLabel{Model: model, Pipeline: pipeline, PipelineDayTokens: caps.PerDayTokens, PipelineDayCost: caps.PerDayCost, ReserveCost: reserve, PipelineReserveCost: pipelineReserve}
-		if err := r.store.BeginBudgetCall(ctx, id, time.Now(), requested, cfg.Budgets.PerDayTokens, r.dayCostLimit, label); err != nil {
+		if err := r.store.BeginBudgetCall(ctx, id, time.Now(), requested, cfg.Budgets.PerDayTokens, dayCost, label); err != nil {
 			return "", err
 		}
 	}
@@ -271,7 +308,7 @@ func (b *BudgetTracker) checkPipelineDayLocked(ctx context.Context, pipeline str
 	if r.store != nil {
 		u, err := r.store.PipelineBudgetDay(ctx, time.Now(), pipeline)
 		if err != nil {
-			r.stateErr = err
+			r.readFail(err)
 			return fmt.Errorf("BUDGET_BLOCKED: usage ledger unavailable: %w", err)
 		}
 		used = u
@@ -307,7 +344,7 @@ func (b *BudgetTracker) recordPipelineLocked(pipeline string, caps config.Pipeli
 	u := r.pipelineUsage[pipeline]
 	u.Name = pipeline
 	if tokens > int(^uint(0)>>1)-u.Tokens || !validCost(u.Cost+cost) {
-		r.stateErr = fmt.Errorf("invalid provider usage")
+		r.writeFail(fmt.Errorf("invalid provider usage"))
 		return fmt.Errorf("BUDGET_BLOCKED: %w", r.stateErr)
 	}
 	u.Calls++
@@ -336,7 +373,7 @@ func (b *BudgetTracker) finish(id, pipeline string, resp *CompletionResponse, ca
 		}
 		if r.store != nil {
 			if err := r.store.SettleBudgetCall(settleCtx, id, tokens, resp.CostUSD); err != nil {
-				r.stateErr = err
+				r.writeFail(err)
 				return fmt.Errorf("BUDGET_BLOCKED: could not settle provider usage: %w", err)
 			}
 		}
@@ -357,7 +394,7 @@ func (b *BudgetTracker) finish(id, pipeline string, resp *CompletionResponse, ca
 	if !uncertainProviderError(callErr) {
 		if r.store != nil {
 			if err := r.store.ReleaseBudgetCall(settleCtx, id); err != nil {
-				r.stateErr = err
+				r.writeFail(err)
 				return fmt.Errorf("BUDGET_BLOCKED: could not release rejected request: %w", err)
 			}
 		}

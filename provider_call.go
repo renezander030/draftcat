@@ -99,10 +99,10 @@ func callLLM(ctx context.Context, cfg *config.Config, role, prompt string, track
 			}
 			defer b.release()
 			worst := model.WorstCaseCost(len(prompt), maxTokens)
-			if cfg.Provider.CachesPrompt(model) {
+			if cachePrefix(ctx, cfg, model, prompt) != "" {
 				worst += model.WorstCaseCost(len(prompt), 0) * cacheWritePremium
 			}
-			id, err := b.admit(ctx, cfg, maxTokens, model.Model, worst)
+			id, err := b.admit(ctx, cfg, maxTokens, model.Model, model.Free, worst)
 			if err != nil {
 				return nil, err
 			}
@@ -114,6 +114,10 @@ func callLLM(ctx context.Context, cfg *config.Config, role, prompt string, track
 		}()
 	}
 	if callErr != nil {
+		if errors.Is(callErr, errNoChoices) && resp != nil {
+			// The settled usage goes back with the error, so the step counts it.
+			return resp, callErr
+		}
 		return nil, callErr
 	}
 	if err := enforceModelPolicy(ctx, cfg, role, "output", resp.Text); err != nil {
@@ -139,8 +143,8 @@ func withStablePrefix(ctx context.Context, prefix string) context.Context {
 // so the next call starting with the same instructions reads them from the
 // cache, then the rest of the prompt. Everything else gets the plain string.
 func promptContent(ctx context.Context, cfg *config.Config, model config.ModelConfig, prompt string) interface{} {
-	prefix, _ := ctx.Value(stablePrefixKey{}).(string)
-	if !cfg.Provider.CachesPrompt(model) || strings.TrimSpace(prefix) == "" || !strings.HasPrefix(prompt, prefix) {
+	prefix := cachePrefix(ctx, cfg, model, prompt)
+	if prefix == "" {
 		return prompt
 	}
 	marked := map[string]interface{}{"type": "text", "text": prefix, "cache_control": map[string]string{"type": "ephemeral"}}
@@ -151,6 +155,16 @@ func promptContent(ctx context.Context, cfg *config.Config, model config.ModelCo
 		return []map[string]interface{}{marked}
 	}
 	return []map[string]interface{}{marked, {"type": "text", "text": rest}}
+}
+
+// cachePrefix is shared by the wire format and budget admission: only a call
+// carrying the cache marker can incur the cache-write premium.
+func cachePrefix(ctx context.Context, cfg *config.Config, model config.ModelConfig, prompt string) string {
+	prefix, _ := ctx.Value(stablePrefixKey{}).(string)
+	if !cfg.Provider.CachesPrompt(model) || strings.TrimSpace(prefix) == "" || !strings.HasPrefix(prompt, prefix) {
+		return ""
+	}
+	return prefix
 }
 
 func providerDeclaresUsage(body []byte) bool {
