@@ -102,7 +102,7 @@ func callLLM(ctx context.Context, cfg *config.Config, role, prompt string, track
 			if cachePrefix(ctx, cfg, model, prompt) != "" {
 				worst += model.WorstCaseCost(len(prompt), 0) * cacheWritePremium
 			}
-			id, err := b.admit(ctx, cfg, maxTokens, model.Model, worst)
+			id, err := b.admit(ctx, cfg, maxTokens, model.Model, model.Free, worst)
 			if err != nil {
 				return nil, err
 			}
@@ -114,6 +114,10 @@ func callLLM(ctx context.Context, cfg *config.Config, role, prompt string, track
 		}()
 	}
 	if callErr != nil {
+		if errors.Is(callErr, errNoChoices) && resp != nil {
+			// The settled usage goes back with the error, so the step counts it.
+			return resp, callErr
+		}
 		return nil, callErr
 	}
 	if err := enforceModelPolicy(ctx, cfg, role, "output", resp.Text); err != nil {

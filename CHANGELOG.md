@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.17.0
+
+- An operator's refusal of a call outranks a standing grant: an identical call (same agent, tool and arguments) the operator refused inside `repeat_window` is not released by a grant, even one issued after the refusal, and is answered with that refusal. Other calls under the grant are released as before.
+- A call whose approval timed out, or whose prompt could not be delivered, is asked again when the agent retries it. Only an operator's refusal is repeated by the repeat guard inside `repeat_window`; silence is not a refusal. `max_repeats` still bounds how often one call is asked.
+- Model calls resume by themselves once the usage ledger can be read again. A failed read of the state store blocked every model call until restart; now it blocks only while the read fails. Usage the ledger could not record, and invalid provider usage, still block until restart.
+- Telegram calls that hit flood control (`429` with `retry_after`) wait the time Telegram names and are sent again, up to 30 seconds in all, so an approval prompt sent during a burst is delayed instead of failing the approval. A longer wait fails the call as before.
+- An ai step with `output_schema` asks the model again under `output_retries` when the provider's reply carries no message (`choices` empty), instead of failing the run. The empty reply's usage is settled and counts in the step's tokens and cost; with `output_retries: 0` the step fails at once as before.
+- Scope a standing grant to argument values: `/grant send_email 1h 10 to=*@example.com` releases only calls whose `to` matches the glob (the same matching as an `args` glob, up to 8 arguments); any other call of the tool still reaches a human and takes no use. `/grants` shows the scope. Before, a `key=value` field was read as the agent name.
+- Approve a routine call and allow the same call again for an hour with one tap: a Telegram tool-call prompt for a rule with `allow_grants` carries an **Approve + allow 1h** button, which approves the call and stores a grant for the same agent, tool and arguments, issued by the operator who tapped it. `/grants` lists it and `/ungrant` ends it; other arguments still reach a human. The state store's `tool_grants` table gains the `arg_scope` and `args_hash` columns at first start.
+- Mark a model that costs nothing per call with `free: true`: its calls keep running after a cost cap (`per_day_cost`, `per_pipeline_cost`, a pipeline's `per_day_cost`) is reached, while paid models stay stopped. Token caps still apply, any cost the provider reports still counts, and `draftcat validate` refuses `free: true` on a model with a price and does not warn that a free model's role reserves nothing under `reserve_max_cost`.
+- An ai step that fails (invalid output after its retries, a refused retry, a failed call) keeps its model, tokens and cost on its `error` step span, its Prometheus step metrics and its OTLP span, as a successful step does, so failed attempts count in spend dashboards.
+
+### Upgrade notes
+
+All new settings are optional; configurations without them decide as before, and policy hashes and permit bindings are unchanged. Two behaviors change by default: a retried call whose approval timed out is asked again instead of repeat-denied, and a failed ledger read no longer blocks model calls past its own duration. The `tool_grants` table gains `arg_scope` and `args_hash` at first start; older binaries ignore both columns, so a grant scoped with them would apply unscoped after a downgrade: end scoped grants with `/ungrant` before downgrading.
+
 ## 0.16.1
 
 - Every tool-gate glob refuses a value containing a `..` path segment, including single-star, question-mark and character-class patterns. Validation also refuses a glob containing a literal `..` segment.
