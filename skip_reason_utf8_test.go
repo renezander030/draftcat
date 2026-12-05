@@ -18,7 +18,7 @@ func TestSignedSkipReasonTruncationPreservesUTF8(t *testing.T) {
 			st := useReliabilityStore(t)
 			t.Setenv("DRAFTCAT_APPROVAL_SECRET", "test-note-secret")
 			prefix := strings.Repeat("a", relay.MaxReasonLen-1)
-			if err := recordSkip([]byte("test-note-secret"), "unicode-run", "p", config.StepConfig{Name: "review", Type: "approval"}, "draft", time.Hour, 1, 7, prefix+last); err != nil {
+			if err := recordSkip([]byte("test-note-secret"), "unicode-run", "example-pipeline", config.StepConfig{Name: "example-step", Type: "approval"}, "example-draft", time.Hour, 1, 7, prefix+last); err != nil {
 				t.Fatal(err)
 			}
 			recs, err := st.ApprovalsForRun("unicode-run")
