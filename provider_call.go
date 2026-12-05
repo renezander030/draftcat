@@ -121,7 +121,11 @@ func callLLM(ctx context.Context, cfg *config.Config, role, prompt string, track
 		return nil, callErr
 	}
 	if err := enforceModelPolicy(ctx, cfg, role, "output", resp.Text); err != nil {
-		return nil, err
+		// The provider was paid even when its output cannot leave the gate.
+		// Return accounting only; callers must never receive blocked content.
+		usage := *resp
+		usage.Text = ""
+		return &usage, err
 	}
 	return resp, nil
 }

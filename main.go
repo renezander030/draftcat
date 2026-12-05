@@ -1505,8 +1505,8 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// a retry keeps the same fixed instructions first, so it reads them from the prompt cache too
 				r, err := callLLM(withStablePrefix(aiCtx, stable), cfg, role, callPrompt, budget)
 				aiCancel()
-				if (errors.Is(err, errNoChoices) || errors.Is(err, errOutputTruncated)) && r != nil {
-					// An empty or cut-off reply is paid for: its usage counts on the step either way.
+				if err != nil && r != nil {
+					// A paid reply's usage counts even when policy or content checks fail.
 					tokens += r.InputTokens + r.OutputTokens
 					cost += r.CostUSD
 					stepFields["model"], stepFields["tokens"], stepFields["cost_usd"] = r.Model, tokens, cost
