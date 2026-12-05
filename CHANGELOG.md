@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A model reply the provider cut off at the token limit (`finish_reason` `length`, or `max_tokens`) fails the call with a clear truncation error instead of reaching the output schema. The partial JSON is not parsed and not asked for again under `output_retries`, since a retry with the same limit would be cut off again; the reply's usage is settled and counts in the step's tokens and cost. Raise the model's `max_tokens` or shorten the prompt.
+- `draftcat gate hash-args arguments.json` prints the runtime's argument digest without config or credentials; `-` reads standard input, exact numbers are preserved, and malformed, ambiguous or oversized objects are refused.
 - Long skip reasons stop at a complete UTF-8 character within the 500-byte limit, keeping signed notes intact through JSON export.
 - Paid replies blocked by output policy retain their model, tokens and cost on the failed AI step's span, with blocked content withheld and no output retry.
 
