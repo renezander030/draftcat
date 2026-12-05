@@ -129,7 +129,7 @@ func gateCmd(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		if !gateValueFlags[a] {
-			if strings.HasPrefix(a, "-") {
+			if strings.HasPrefix(a, "-") && a != "-" {
 				_, _ = fmt.Fprintf(stderr, "gate: unknown option %q\n", a)
 				return 2
 			}

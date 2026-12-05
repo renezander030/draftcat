@@ -1505,6 +1505,10 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// a retry keeps the same fixed instructions first, so it reads them from the prompt cache too
 				r, err := callLLM(withStablePrefix(aiCtx, stable), cfg, role, callPrompt, budget)
 				aiCancel()
+				var blocked *outputPolicyError
+				if errors.As(err, &blocked) {
+					r = &blocked.usage
+				}
 				if err != nil && r != nil {
 					// A paid reply's usage counts even when policy or content checks fail.
 					tokens += r.InputTokens + r.OutputTokens

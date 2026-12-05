@@ -19,6 +19,16 @@ type providerCallError struct {
 	uncertain bool
 }
 
+// outputPolicyError retains accounting for a paid reply without returning a
+// response to callers when policy refuses the content.
+type outputPolicyError struct {
+	err   error
+	usage CompletionResponse
+}
+
+func (e *outputPolicyError) Error() string { return e.err.Error() }
+func (e *outputPolicyError) Unwrap() error { return e.err }
+
 func (e *providerCallError) Error() string { return e.err.Error() }
 func (e *providerCallError) Unwrap() error { return e.err }
 func providerError(err error, uncertain bool) error {
@@ -125,7 +135,7 @@ func callLLM(ctx context.Context, cfg *config.Config, role, prompt string, track
 		// Return accounting only; callers must never receive blocked content.
 		usage := *resp
 		usage.Text = ""
-		return &usage, err
+		return nil, &outputPolicyError{err: err, usage: usage}
 	}
 	return resp, nil
 }

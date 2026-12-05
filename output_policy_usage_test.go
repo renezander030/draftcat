@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,22 +12,6 @@ import (
 	"github.com/renezander030/draftcat/internal/config"
 	"github.com/renezander030/draftcat/internal/obs"
 )
-
-func TestOutputPolicyRefusalKeepsUsageWithoutContent(t *testing.T) {
-	useReliabilityStore(t)
-	s := &llmServer{steps: []func(http.ResponseWriter){completionWith(`{"score":4}`)}}
-	srv := httptest.NewServer(http.HandlerFunc(s.handler))
-	defer srv.Close()
-	cfg, _ := scorePipeline(srv.URL)
-	cfg.ModelPolicy.Rules = []config.ModelPolicyRule{{ID: "blocked", Phase: "output", Pattern: "score", Action: "deny"}}
-	r, err := callLLM(context.Background(), cfg, "drafter", "score", &BudgetTracker{dayStart: time.Now()})
-	if err == nil || r == nil {
-		t.Fatalf("want policy error with paid usage, got response=%+v error=%v", r, err)
-	}
-	if r.Text != "" || r.InputTokens != 10 || r.OutputTokens != 5 || r.Model != "x" {
-		t.Fatalf("blocked content must stay private while usage survives: %+v", r)
-	}
-}
 
 func TestOutputPolicyRefusalStepSpanKeepsUsage(t *testing.T) {
 	useReliabilityStore(t)

@@ -31,7 +31,7 @@ func TestGateHashArgsMatchesRuntimeOffline(t *testing.T) {
 }
 
 func TestGateHashArgsRejectsAmbiguousInput(t *testing.T) {
-	for _, body := range []string{`null`, `[]`, `{"a":1,"a":2}`, `{"a":1} {}`, `{"a":`} {
+	for _, body := range []string{`null`, `[]`, `{"a":1,"a":2}`, `{"a":1} {}`, `{"a":`, `{"a":"` + strings.Repeat("x", 1<<20) + `"}`} {
 		file := filepath.Join(t.TempDir(), "args.json")
 		if err := os.WriteFile(file, []byte(body), 0600); err != nil {
 			t.Fatal(err)
@@ -40,5 +40,30 @@ func TestGateHashArgsRejectsAmbiguousInput(t *testing.T) {
 		if code := gateCmd([]string{"hash-args", file}, &out, &errOut); code != 2 || out.Len() != 0 {
 			t.Fatalf("input=%q code=%d out=%q err=%s", body, code, &out, &errOut)
 		}
+	}
+}
+
+func TestGateHashArgsReadsStdin(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "stdin.json")
+	if err := os.WriteFile(file, []byte(`{"a":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old; _ = f.Close() })
+	var out, errOut bytes.Buffer
+	if code := gateCmd([]string{"hash-args", "-"}, &out, &errOut); code != 0 {
+		t.Fatalf("stdin hash failed: code=%d error=%s", code, &errOut)
+	}
+	var args map[string]interface{}
+	if err := decodeStrictJSON([]byte(`{"a":1}`), &args); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out.String()) != hashToolArgs(args) {
+		t.Fatalf("stdin digest: %s", &out)
 	}
 }
