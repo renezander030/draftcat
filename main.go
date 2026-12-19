@@ -233,6 +233,9 @@ type CompletionResponse struct {
 	// configured per-1k prices.
 	CostSource string
 	Model      string
+	// FinishReason is why the provider ended the reply ("stop", "length", …),
+	// as the first choice reports it; empty when the provider sends none.
+	FinishReason string
 	// Attempts is how many HTTP requests the call took, so a run that limped
 	// through rate limits is visible in the log rather than only slow.
 	Attempts int
@@ -387,6 +390,7 @@ func providerCallLLM(ctx context.Context, cfg *config.Config, role string, promp
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
 			PromptTokens        *int     `json:"prompt_tokens"`
@@ -449,7 +453,26 @@ func providerCallLLM(ctx context.Context, cfg *config.Config, role string, promp
 		return completion, errNoChoices
 	}
 	completion.Text = result.Choices[0].Message.Content
+	completion.FinishReason = result.Choices[0].FinishReason
+	if truncatedFinish(completion.FinishReason) {
+		// A reply cut off at max_tokens is paid for but incomplete: its JSON
+		// would fail the schema, and asking again with the same limit pays for
+		// the same cut. The caller settles its usage and stops here.
+		return completion, fmt.Errorf("%w (max_tokens %d, finish_reason %q); raise the model's max_tokens or shorten the prompt",
+			errOutputTruncated, maxTokens, completion.FinishReason)
+	}
 	return completion, nil
+}
+
+// errOutputTruncated is a paid reply the provider stopped at the token limit.
+// Its usage is settled like any reply's; it is never parsed or asked again.
+var errOutputTruncated = errors.New("LLM reply was cut off at the token limit")
+
+// truncatedFinish reports a finish reason that means the token limit ended
+// the reply: "length" in the OpenAI format, "max_tokens" from servers that
+// pass the Anthropic reason through.
+func truncatedFinish(reason string) bool {
+	return reason == "length" || reason == "max_tokens"
 }
 
 // errNoChoices is a paid reply that carries no message. Its usage is settled
@@ -1482,8 +1505,8 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// a retry keeps the same fixed instructions first, so it reads them from the prompt cache too
 				r, err := callLLM(withStablePrefix(aiCtx, stable), cfg, role, callPrompt, budget)
 				aiCancel()
-				if errors.Is(err, errNoChoices) && r != nil {
-					// An empty reply is paid for: its usage counts on the step either way.
+				if (errors.Is(err, errNoChoices) || errors.Is(err, errOutputTruncated)) && r != nil {
+					// An empty or cut-off reply is paid for: its usage counts on the step either way.
 					tokens += r.InputTokens + r.OutputTokens
 					cost += r.CostUSD
 					stepFields["model"], stepFields["tokens"], stepFields["cost_usd"] = r.Model, tokens, cost

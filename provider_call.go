@@ -114,7 +114,7 @@ func callLLM(ctx context.Context, cfg *config.Config, role, prompt string, track
 		}()
 	}
 	if callErr != nil {
-		if errors.Is(callErr, errNoChoices) && resp != nil {
+		if (errors.Is(callErr, errNoChoices) || errors.Is(callErr, errOutputTruncated)) && resp != nil {
 			// The settled usage goes back with the error, so the step counts it.
 			return resp, callErr
 		}
