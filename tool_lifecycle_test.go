@@ -95,7 +95,7 @@ func TestToolLifecycleHTTPCompletionAndRestart(t *testing.T) {
 }
 
 func TestToolLifecycleHTTPPollNormalizesLiveAndRecovered(t *testing.T) {
-	lifecycleHTTPStore(t)
+	useReliabilityStore(t)
 	for _, change := range []string{"expiry", "policy"} {
 		for _, recovered := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/recovered=%v", change, recovered), func(t *testing.T) {
@@ -145,7 +145,7 @@ func (ch *revokedPromptChannel) SendForApproval(ctx context.Context, _ string, _
 }
 
 func TestToolLifecycleHTTPRevokeWakesPollAndLateApprovalCannotResurrect(t *testing.T) {
-	_, st := lifecycleHTTPStore(t)
+	st := useReliabilityStore(t)
 	ch := &revokedPromptChannel{began: make(chan struct{}), cancelled: make(chan struct{}), release: make(chan struct{}), returned: make(chan struct{})}
 	cfg := gateCfg(config.ToolRule{Name: "send", RequireApproval: true})
 	cfg.Timeouts.OperatorApproval = "30s"
@@ -291,7 +291,7 @@ func TestToolLifecycleHTTPPendingWriteFailureDoesNotPrompt(t *testing.T) {
 }
 
 func TestToolLifecycleHTTPUnknownActionIsNotFound(t *testing.T) {
-	lifecycleHTTPStore(t)
+	useReliabilityStore(t)
 	g := newToolGate(gateCfg(config.ToolRule{Name: "send"}), nil)
 	for operation, body := range map[string]string{"revoke": revokeBody("binding"), "complete": completeBody("binding", "succeeded", "")} {
 		code, resp := lifecyclePost(t, g, "never-decided", operation, body)

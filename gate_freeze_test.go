@@ -18,7 +18,7 @@ func freezeStore(t *testing.T) (string, *statestore.StateStore) {
 }
 
 func TestFreezeDeniesDecisionRefusesConsumeAndIgnoresGrants(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	ch := &recordingApprovalChannel{action: "approve"}
 	cfg := grantsBy(gateCfg(config.ToolRule{Name: "read_file"}, grantableEmail()), 7)
 	g := newToolGate(cfg, ch)
@@ -120,7 +120,7 @@ func TestFreezeSurvivesReopeningTheStore(t *testing.T) {
 }
 
 func TestFreezeNeverSetLeavesTheGateAlone(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	if f, err := st.GateFreeze(); err != nil || f.Frozen {
 		t.Fatalf("fresh store: %+v %v", f, err)
 	}
@@ -130,7 +130,7 @@ func TestFreezeNeverSetLeavesTheGateAlone(t *testing.T) {
 }
 
 func TestTelegramFreezeNeedsAnOperator(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	now := time.Now()
 	operators := []int64{111}
 	if msg := freezeCommand("/freeze", "nope", 999, operators, now); !strings.HasPrefix(msg, "Not allowed") {

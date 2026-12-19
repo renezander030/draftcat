@@ -120,6 +120,7 @@ func TestGateInstall_FreshFilePerHarness(t *testing.T) {
 }
 
 func TestGateInstall_KeepsOtherKeysAndHooks_IdempotentAndRemovable(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	for _, tg := range hookTargets {
 		dir := t.TempDir()
 		path := filepath.Join(dir, tg.project)

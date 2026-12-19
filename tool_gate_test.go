@@ -104,6 +104,7 @@ func TestToolGate_ApprovalRequiredAndRefused(t *testing.T) {
 // A gate that timed out must deny. Assuming yes on silence is the one failure
 // this whole component exists to prevent.
 func TestToolGate_TimeoutDenies(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	cfg := gateCfg(config.ToolRule{Name: "send_email", RequireApproval: true})
 	cfg.Timeouts.OperatorApproval = "150ms"
 	resp := callToolGate(t, cfg, &stubApprovalChannel{action: "approve", delay: 2 * time.Second}, `{"tool":"send_email"}`)
@@ -256,6 +257,7 @@ func TestEscalation_FiresReminderBeforeTimeout(t *testing.T) {
 // Resolving the gate must cancel the reminder, or an answered approval still
 // nags the operator.
 func TestEscalation_StopSuppressesReminder(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	ch := newRecordingChannel()
 	st := config.StepConfig{Name: "send", EscalateAfter: "150ms"}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -271,6 +273,7 @@ func TestEscalation_StopSuppressesReminder(t *testing.T) {
 }
 
 func TestEscalation_NotArmedWithoutConfig(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	ch := newRecordingChannel()
 	stop := startEscalation(context.Background(), ch, config.StepConfig{Name: "send"}, "p", time.Second)
 	defer stop()
@@ -284,6 +287,7 @@ func TestEscalation_NotArmedWithoutConfig(t *testing.T) {
 // A reminder set at or past the window could never fire in time; it must not be
 // armed and must not block.
 func TestEscalation_LongerThanWindowIsNotArmed(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	ch := newRecordingChannel()
 	st := config.StepConfig{Name: "send", EscalateAfter: "5s"}
 	stop := startEscalation(context.Background(), ch, st, "p", 1*time.Second)

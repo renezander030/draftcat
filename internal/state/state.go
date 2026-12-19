@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/renezander030/draftcat/internal/approval"
@@ -27,22 +28,98 @@ type StateStore struct {
 }
 
 func OpenStateStore(path string) (*StateStore, error) {
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		return nil, fmt.Errorf("open state store %s: %w", path, err)
+	if path == memoryPath {
+		return openMemoryStateStore()
 	}
-	// Keep the connection-level pragmas on every operation in this store.
-	// SQLite permits one writer; separate store handles can share the WAL.
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;`); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("state store pragmas: %w", err)
+	db, err := openStateDB(path)
+	if err != nil {
+		return nil, err
 	}
 	if err := initStateSchema(db); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &StateStore{db: db}, nil
+}
+
+func openStateDB(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("open state store %s: %w", path, err)
+	}
+	// Keep the connection-level pragmas on every operation in this store.
+	// SQLite permits one writer; separate store handles can share the WAL.
+	// For :memory: the one connection is the database itself.
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("state store pragmas: %w", err)
+	}
+	return db, nil
+}
+
+const memoryPath = ":memory:"
+
+// memoryImage is a fresh in-memory store with the full schema, serialized
+// once per process. Creating the schema is most of the cost of opening a
+// store; an in-memory store starts empty, so it can start from this copy.
+var memoryImage struct {
+	once sync.Once
+	buf  []byte
+	err  error
+}
+
+// sqliteImage is the part of the sqlite driver connection that copies a
+// database out of and into a connection.
+type sqliteImage interface {
+	Serialize() ([]byte, error)
+	Deserialize([]byte) error
+}
+
+func openMemoryStateStore() (*StateStore, error) {
+	memoryImage.once.Do(func() {
+		db, err := openStateDB(memoryPath)
+		if err != nil {
+			memoryImage.err = err
+			return
+		}
+		defer db.Close()
+		if err := initStateSchema(db); err != nil {
+			memoryImage.err = err
+			return
+		}
+		memoryImage.err = rawConn(db, func(c sqliteImage) (err error) {
+			memoryImage.buf, err = c.Serialize()
+			return err
+		})
+	})
+	if memoryImage.err != nil {
+		return nil, fmt.Errorf("state store schema image: %w", memoryImage.err)
+	}
+	db, err := openStateDB(memoryPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := rawConn(db, func(c sqliteImage) error { return c.Deserialize(memoryImage.buf) }); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("state store schema image: %w", err)
+	}
+	return &StateStore{db: db}, nil
+}
+
+func rawConn(db *sql.DB, f func(sqliteImage) error) error {
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return conn.Raw(func(dc any) error {
+		c, ok := dc.(sqliteImage)
+		if !ok {
+			return fmt.Errorf("sqlite driver connection %T cannot copy a database", dc)
+		}
+		return f(c)
+	})
 }
 
 // OpenStateStoreReadOnly inspects an existing store without creating or migrating it.
@@ -270,6 +347,10 @@ CREATE TABLE IF NOT EXISTS receipt_anchor_state (
 	// Migrate stores created before signed receipts existed: add the columns if
 	// missing. SQLite has no "ADD COLUMN IF NOT EXISTS", so run the ALTER and
 	// tolerate the duplicate-column error on stores that already have them.
+	columns, err := tableColumns(tx)
+	if err != nil {
+		return err
+	}
 	for _, alter := range []string{
 		`ALTER TABLE action_approvals ADD COLUMN nonce TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE action_approvals ADD COLUMN signature TEXT NOT NULL DEFAULT ''`,
@@ -296,6 +377,13 @@ CREATE TABLE IF NOT EXISTS receipt_anchor_state (
 		`ALTER TABLE tool_grants ADD COLUMN arg_scope TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE tool_grants ADD COLUMN args_hash TEXT NOT NULL DEFAULT ''`,
 	} {
+		// Skip a column the store already has: a failed ALTER makes SQLite
+		// reread and reparse the whole schema: skipping them cut opening
+		// a file store from ~76ms to ~30ms.
+		f := strings.Fields(alter) // ALTER TABLE <table> ADD COLUMN <column> ...
+		if columns[f[2]+"."+f[5]] {
+			continue
+		}
 		if _, err := tx.ExecContext(context.Background(), alter); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			return err
 		}
@@ -310,6 +398,24 @@ CREATE TABLE IF NOT EXISTS receipt_anchor_state (
 		return err
 	}
 	return tx.Commit()
+}
+
+// tableColumns lists every column of every table as "table.column".
+func tableColumns(tx *sql.Tx) (map[string]bool, error) {
+	rows, err := tx.QueryContext(context.Background(), `SELECT m.name || '.' || p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		columns[c] = true
+	}
+	return columns, rows.Err()
 }
 
 // TryMarkSeen atomically claims one item. Exactly one concurrent caller wins.

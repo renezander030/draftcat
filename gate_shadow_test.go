@@ -53,7 +53,7 @@ func metricValue(t *testing.T, series string) float64 {
 }
 
 func TestShadowStoresNoRowWhenTheCandidateAgrees(t *testing.T) {
-	freezeStore(t)
+	useReliabilityStore(t)
 	g := newToolGate(gateCfg(config.ToolRule{Name: "read_file"}), nil)
 	shadowWith(g, config.ToolRule{Name: "read_file"}, config.ToolRule{Name: "other"})
 	if _, r := postGate(t, g, `{"action_id":"s1","tool":"read_file","args":{"path":"/a"}}`); r.Decision != "allow" {
@@ -67,7 +67,7 @@ func TestShadowStoresNoRowWhenTheCandidateAgrees(t *testing.T) {
 }
 
 func TestShadowStoresARowWhenTheCandidateDiffers(t *testing.T) {
-	freezeStore(t)
+	useReliabilityStore(t)
 	g := newToolGate(gateCfg(config.ToolRule{Name: "create_invoice"}), nil)
 	cand := shadowWith(g, config.ToolRule{Name: "create_invoice", OnMismatch: "deny",
 		Args: map[string]config.ArgConstraint{"amount": {Max: f64(500)}}})
@@ -100,7 +100,7 @@ func TestShadowStoresARowWhenTheCandidateDiffers(t *testing.T) {
 }
 
 func TestShadowComparesTheHumanPathAsAsk(t *testing.T) {
-	freezeStore(t)
+	useReliabilityStore(t)
 	g := newToolGate(gateCfg(config.ToolRule{Name: "send_email", RequireApproval: true}), &stubApprovalChannel{action: "approve"})
 	shadowWith(g, config.ToolRule{Name: "send_email"})
 	if _, r := postGate(t, g, `{"action_id":"s1","tool":"send_email","args":{"to":"x"}}`); r.Decision != "allow" || r.DecidedBy != "operator" {
@@ -113,7 +113,7 @@ func TestShadowComparesTheHumanPathAsAsk(t *testing.T) {
 }
 
 func TestShadowReadsTodaysTotalsWithoutTheCallItself(t *testing.T) {
-	freezeStore(t)
+	useReliabilityStore(t)
 	// The live rules keep no count of read_file; the candidate caps it at 1.
 	g := newToolGate(gateCfg(config.ToolRule{Name: "read_file"},
 		config.ToolRule{Name: "create_invoice", Args: map[string]config.ArgConstraint{"amount": {MaxPerDay: f64(1000)}}}), nil)
@@ -142,7 +142,7 @@ func TestShadowReadsTodaysTotalsWithoutTheCallItself(t *testing.T) {
 }
 
 func TestShadowFailureNeverTouchesTheLiveDecision(t *testing.T) {
-	freezeStore(t)
+	useReliabilityStore(t)
 	for name, eval := range map[string]func(config.ToolGateConfig, string, map[string]interface{}, map[string]interface{}, toolDailyTotal) (toolPolicyVerdict, error){
 		"panic": func(config.ToolGateConfig, string, map[string]interface{}, map[string]interface{}, toolDailyTotal) (toolPolicyVerdict, error) {
 			panic("candidate exploded")
@@ -171,7 +171,7 @@ func TestShadowFailureNeverTouchesTheLiveDecision(t *testing.T) {
 }
 
 func TestShadowOffAndFrozenCallsAreNotCompared(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	g := newToolGate(gateCfg(config.ToolRule{Name: "read_file"}), nil)
 	evals := 0
 	g.shadowEval = func(gate config.ToolGateConfig, tool string, args, def map[string]interface{}, total toolDailyTotal) (toolPolicyVerdict, error) {
@@ -270,7 +270,7 @@ func TestShadowCandidateReloads(t *testing.T) {
 	t.Setenv("RL_TG", "x")
 	t.Setenv("RL_KEY", "y")
 	t.Setenv("RL_HOOK", "s3cret")
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	_ = st
 	dir := t.TempDir()
 	cand := filepath.Join(dir, "candidate.yaml")

@@ -8,6 +8,7 @@ import (
 )
 
 func TestFHEVoteCommandEndToEnd(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	directory := t.TempDir()
 	secretPath := filepath.Join(directory, "campaign.fhe-secret.json")
 	publicPath := filepath.Join(directory, "campaign.fhe-public.json")

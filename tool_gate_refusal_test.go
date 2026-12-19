@@ -20,7 +20,7 @@ import (
 func TestToolGate_RefusalsLeaveSignedReceipts(t *testing.T) {
 	const secret = "refusal-receipts-key"
 	t.Setenv("DRAFTCAT_APPROVAL_SECRET", secret)
-	_, st := lifecycleHTTPStore(t)
+	st := useReliabilityStore(t)
 	cfg := gateCfg(config.ToolRule{Name: "read_calendar"}, config.ToolRule{Name: "send_email", RequireApproval: true})
 	cfg.Timeouts.OperatorApproval = "1m"
 	g := newToolGate(cfg, &stubApprovalChannel{action: "approve", delay: time.Minute})
