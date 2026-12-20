@@ -67,3 +67,16 @@ func TestGateHashArgsReadsStdin(t *testing.T) {
 		t.Fatalf("stdin digest: %s", &out)
 	}
 }
+
+// Every gate subcommand the dispatcher accepts is listed in the usage
+// synopsis, so `draftcat gate` with no arguments shows how to call each one.
+func TestGateUsageListsEverySubcommand(t *testing.T) {
+	for _, sub := range []string{
+		"check", "test", "hash-definition", "hash-args", "diff-definition",
+		"verify-grant", "freeze", "unfreeze", "status", "hook", "install", "shadow",
+	} {
+		if !strings.Contains(gateUsage, "  draftcat gate "+sub+" ") {
+			t.Errorf("gate usage synopsis does not list %q", sub)
+		}
+	}
+}

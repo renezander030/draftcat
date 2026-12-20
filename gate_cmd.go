@@ -19,6 +19,7 @@ const gateUsage = `Usage:
   draftcat gate check <tool> [--args JSON] [--definition file.json] [--spent arg=N]... [--calls N] [--config path] [--json]
   draftcat gate test <cases.yaml> [--config path] [--compare old.yaml] [--json]
   draftcat gate hash-definition <file.json|->
+  draftcat gate hash-args <args.json|->
   draftcat gate diff-definition <pinned.json> <current.json> [--json]
   draftcat gate verify-grant <grant> --tool <tool> [--args JSON] [--max-age 5m] [--config path] [--json]
   draftcat gate freeze [--reason text] [--config path]
