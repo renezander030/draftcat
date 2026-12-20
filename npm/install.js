@@ -40,16 +40,25 @@ function parseChecksums(contents) {
   return checksums;
 }
 
-function download(url) {
+function download(url, signal) {
   return new Promise((resolve, reject) => {
     let activeRequest;
     let settled = false;
     const deadline = setTimeout(() => finish(new Error("Draftcat download exceeded 120 seconds")), 120_000);
+    const cancel = () => finish(new Error("Draftcat download was cancelled"));
+    if (signal) {
+      if (signal.aborted) {
+        cancel();
+        return;
+      }
+      signal.addEventListener("abort", cancel, { once: true });
+    }
 
     function finish(error, data) {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
+      if (signal) signal.removeEventListener("abort", cancel);
       if (activeRequest) activeRequest.setTimeout(0);
       if (error) {
         if (activeRequest) activeRequest.destroy();
@@ -134,10 +143,16 @@ function download(url) {
 async function install() {
   const artifact = artifactFor(process.platform, process.arch);
   const releaseBase = `https://github.com/${repository}/releases/download/v${version}`;
+  // When one download fails, stop the other, so the process has nothing left
+  // to wait for and ends as soon as the failure is reported.
+  const downloads = new AbortController();
   const [archive, checksumFile] = await Promise.all([
-    download(`${releaseBase}/${artifact}`),
-    download(`${releaseBase}/SHA256SUMS`),
-  ]);
+    download(`${releaseBase}/${artifact}`, downloads.signal),
+    download(`${releaseBase}/SHA256SUMS`, downloads.signal),
+  ]).catch((error) => {
+    downloads.abort();
+    throw error;
+  });
 
   const expected = parseChecksums(checksumFile.toString("utf8")).get(artifact);
   if (!expected) {
@@ -183,7 +198,10 @@ async function install() {
 if (require.main === module) {
   install().catch((error) => {
     console.error(`Unable to install Draftcat: ${error.message}`);
-    process.exit(1);
+    // Set the status and let the process end on its own: every download has
+    // been stopped by now, and process.exit() could stall during teardown
+    // right after a large download was refused.
+    process.exitCode = 1;
   });
 }
 
