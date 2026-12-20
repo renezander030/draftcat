@@ -36,7 +36,7 @@ func OpenStateStore(path string) (*StateStore, error) {
 		return nil, err
 	}
 	if err := initStateSchema(db); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return &StateStore{db: db}, nil
@@ -51,7 +51,7 @@ func openStateDB(path string) (*sql.DB, error) {
 	// SQLite permits one writer; separate store handles can share the WAL.
 	// For :memory: the one connection is the database itself.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=` + storeSync + `; PRAGMA busy_timeout=5000;`); err != nil {
+	if _, err := db.ExecContext(context.Background(), `PRAGMA journal_mode=WAL; PRAGMA synchronous=`+storeSync+`; PRAGMA busy_timeout=5000;`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("state store pragmas: %w", err)
 	}
@@ -60,10 +60,10 @@ func openStateDB(path string) (*sql.DB, error) {
 
 // storeSync is the PRAGMA synchronous every store opens with. Nothing in
 // the engine changes it. The short test runs of this package and of the
-// root package set it to OFF from TestMain (the root one through
-// go:linkname): on a busy disk the fsyncs at each store's checkpoint were
-// the largest and least steady part of the short suite's time. The full
-// suite keeps NORMAL, so it still runs the engine's own path.
+// root package set it to OFF from TestMain (the root one through a
+// linkname directive): on a busy disk the fsyncs at each store's checkpoint
+// were the largest and least steady part of the short suite's time. The
+// full suite keeps NORMAL, so it still runs the engine's own path.
 var storeSync = "NORMAL"
 
 const memoryPath = ":memory:"
@@ -91,7 +91,7 @@ func openMemoryStateStore() (*StateStore, error) {
 			memoryImage.err = err
 			return
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		if err := initStateSchema(db); err != nil {
 			memoryImage.err = err
 			return
@@ -109,7 +109,7 @@ func openMemoryStateStore() (*StateStore, error) {
 		return nil, err
 	}
 	if err := rawConn(db, func(c sqliteImage) error { return c.Deserialize(memoryImage.buf) }); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("state store schema image: %w", err)
 	}
 	return &StateStore{db: db}, nil
@@ -120,7 +120,7 @@ func rawConn(db *sql.DB, f func(sqliteImage) error) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	return conn.Raw(func(dc any) error {
 		c, ok := dc.(sqliteImage)
 		if !ok {
@@ -414,7 +414,7 @@ func tableColumns(tx *sql.Tx) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	columns := map[string]bool{}
 	for rows.Next() {
 		var c string
