@@ -51,12 +51,22 @@ func openStateDB(path string) (*sql.DB, error) {
 	// SQLite permits one writer; separate store handles can share the WAL.
 	// For :memory: the one connection is the database itself.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;`); err != nil {
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=` + storeSync + `; PRAGMA busy_timeout=5000;`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("state store pragmas: %w", err)
 	}
 	return db, nil
 }
+
+// storeSync is the PRAGMA synchronous every store opens with.
+var storeSync = "NORMAL"
+
+// SkipFsyncInShortTests opens every later store with synchronous=OFF. Only a
+// test binary run with -short calls it, from TestMain: on a busy disk the
+// fsyncs at each store's checkpoint were the largest and least steady part
+// of the short suite's time. No test checks durability across power loss,
+// and the full suite keeps NORMAL, so it still runs the engine's own path.
+func SkipFsyncInShortTests() { storeSync = "OFF" }
 
 const memoryPath = ":memory:"
 
