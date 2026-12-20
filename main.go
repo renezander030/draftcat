@@ -1177,10 +1177,7 @@ func runPipeline(cfg *config.Config, pipeline config.PipelineConfig, budget *Bud
 	}()
 
 	// Parse pipeline timeout
-	pipelineTimeout, _ := time.ParseDuration(cfg.Timeouts.PipelineTotal)
-	if pipelineTimeout == 0 {
-		pipelineTimeout = 5 * time.Minute
-	}
+	pipelineTimeout := cfg.Timeouts.PipelineTotalWindow()
 	ctx, cancel := context.WithTimeout(withRun(context.Background(), runID, pipeline.Name), pipelineTimeout)
 	defer cancel()
 
@@ -1736,9 +1733,15 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// the next boot reconciles this row instead of the gate vanishing
 				// without a trace (see reconcileInterruptedApprovals).
 				openedAt := time.Now()
+				// The run's own deadline (timeouts.pipeline_total) also ends the
+				// wait; the pending row shows whichever comes first.
+				expiresAt := openedAt.Add(approvalTimeout)
+				if runDeadline, ok := ctx.Deadline(); ok && runDeadline.Before(expiresAt) {
+					expiresAt = runDeadline
+				}
 				pendingSum := sha256.Sum256([]byte(currentDraft))
 				pendingID, perr := state.BeginApproval(pipeline.Name, step.Name,
-					hex.EncodeToString(pendingSum[:]), quorumN, openedAt, openedAt.Add(approvalTimeout))
+					hex.EncodeToString(pendingSum[:]), quorumN, openedAt, expiresAt)
 				if perr != nil {
 					return fmt.Errorf("[step:%s] pending approval unavailable: %w", step.Name, perr)
 				}
@@ -1756,9 +1759,20 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 					return fmt.Errorf("[step:%s] approval settlement unavailable: %w", step.Name, rerr)
 				}
 
+				// runEnded: the wait was cut by timeouts.pipeline_total, not by
+				// the approval window or the operator.
+				runEnded := errors.Is(ctx.Err(), context.DeadlineExceeded)
+				runEndedErr := func() error {
+					return fmt.Errorf("[step:%s] approval not completed: the run reached timeouts.pipeline_total (%s) while waiting for a decision, before the %s approval window ended",
+						step.Name, pipelineTimeout, approvalTimeout)
+				}
+
 				if aerr != nil {
 					if auditErr := recordAudit("timeout", currentDraft, nil); auditErr != nil {
 						return fmt.Errorf("[step:%s] approval receipt unavailable: %w", step.Name, auditErr)
+					}
+					if runEnded {
+						return runEndedErr()
 					}
 					return fmt.Errorf("[step:%s] %w", step.Name, aerr)
 				}
@@ -1786,6 +1800,9 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 					// e.g. a quorum "timeout" returned without an error
 					if auditErr := recordAudit("timeout", currentDraft, nil); auditErr != nil {
 						return fmt.Errorf("[step:%s] approval receipt unavailable: %w", step.Name, auditErr)
+					}
+					if runEnded {
+						return runEndedErr()
 					}
 					return fmt.Errorf("[step:%s] approval not completed (%s)", step.Name, action)
 				}

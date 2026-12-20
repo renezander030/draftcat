@@ -71,3 +71,30 @@ func TestValidateBudgetAlertsAndShutdownGrace(t *testing.T) {
 		t.Errorf("alerts without a daily cap should warn, got %+v", rep.Findings)
 	}
 }
+
+// An approval step whose run ends before its approval window is flagged; a
+// pipeline without one, or a run long enough, is not.
+func TestValidatePipelineTotalShorterThanApprovalWindow(t *testing.T) {
+	withApproval := config.PipelineConfig{Name: "with-approval", Steps: []config.StepConfig{{Name: "ok", Type: "approval"}}}
+	noApproval := config.PipelineConfig{Name: "plain", Steps: []config.StepConfig{{Name: "send", Type: "deterministic"}}}
+	for _, c := range []struct {
+		name       string
+		total, win string
+		pipes      []config.PipelineConfig
+		warn       bool
+	}{
+		{"defaults", "", "", []config.PipelineConfig{withApproval}, true},
+		{"shipped config", "5m", "4h", []config.PipelineConfig{noApproval, withApproval}, true},
+		{"run long enough", "5h", "4h", []config.PipelineConfig{withApproval}, false},
+		{"equal", "30m", "30m", []config.PipelineConfig{withApproval}, false},
+		{"no approval step", "5m", "4h", []config.PipelineConfig{noApproval}, false},
+	} {
+		cfg := &config.Config{Pipelines: c.pipes}
+		cfg.Timeouts.PipelineTotal, cfg.Timeouts.OperatorApproval = c.total, c.win
+		rep := &validateReport{}
+		checkTimeouts(cfg, rep)
+		if got := len(findingsAt(rep, "warn", "timeouts.pipeline_total")) == 1; got != c.warn {
+			t.Errorf("%s: warning %v, want %v: %+v", c.name, got, c.warn, rep.Findings)
+		}
+	}
+}

@@ -332,6 +332,20 @@ func checkTimeouts(cfg *config.Config, rep *validateReport) {
 			rep.errf(label, "duration %q must not be negative", val)
 		}
 	}
+	// An approval step waits inside its run, so timeouts.pipeline_total ends
+	// the wait first when it is the shorter of the two.
+	total, window := cfg.Timeouts.PipelineTotalWindow(), cfg.Timeouts.OperatorApprovalWindow()
+	if total <= 0 || total >= window {
+		return
+	}
+	for _, p := range cfg.Pipelines {
+		for _, st := range p.Steps {
+			if st.Type == "approval" {
+				rep.warnf("timeouts.pipeline_total", "%s ends a run before its %s approval window (timeouts.operator_approval): an unanswered approval in pipeline %q fails when the run reaches %s", total, window, p.Name, total)
+				return
+			}
+		}
+	}
 }
 
 func checkBudgetAlerts(cfg *config.Config, rep *validateReport) {
