@@ -1750,7 +1750,11 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// dispatches off-process (the relay) can name the gate it is
 				// asking about. In-binary channels ignore it.
 				approvalCtx, approvalCancel := context.WithTimeout(withStep(ctx, step.Name), approvalTimeout)
+				// escalate_after re-notifies once that much of the wait has
+				// passed; the reminder counts down to whichever deadline ends it.
+				stopEscalation := startEscalation(approvalCtx, ch, step, pipeline.Name, expiresAt.Sub(openedAt))
 				action, adjustText, approvers, aerr := getApproval(approvalCtx, currentDraft)
+				stopEscalation()
 				approvalCancel()
 
 				// The gate reached a terminal state in-process, whatever it was —
