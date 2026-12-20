@@ -67,7 +67,7 @@ func agentFrozenInStore(t *testing.T, st *statestore.StateStore, agent string) (
 }
 
 func TestTripFreezesTheAgentAtTheThresholdOnly(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	ch := &countingChannel{}
 	g, clock := tripGate(t, config.GateTrip{Denials: 3, Within: "10m"}, ch, config.ToolRule{Name: "read_file"})
 
@@ -117,7 +117,7 @@ func TestTripFreezesTheAgentAtTheThresholdOnly(t *testing.T) {
 }
 
 func TestTripWindowSlides(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	g, clock := tripGate(t, config.GateTrip{Denials: 3, Within: "10m"}, &countingChannel{}, config.ToolRule{Name: "read_file"})
 	start := *clock
 	at := func(m int) {
@@ -137,7 +137,7 @@ func TestTripWindowSlides(t *testing.T) {
 }
 
 func TestTripDoesNotCountFreezeDenials(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	ch := &countingChannel{}
 	g, _ := tripGate(t, config.GateTrip{Denials: 3, Within: "10m"}, ch, config.ToolRule{Name: "read_file"})
 
@@ -174,7 +174,7 @@ func TestTripDoesNotCountFreezeDenials(t *testing.T) {
 }
 
 func TestTripCountsOperatorRefusalsNotTimeouts(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	rule := config.ToolRule{Name: "send_email", RequireApproval: true}
 
 	timeouts, _ := tripGate(t, config.GateTrip{Denials: 2, Within: "10m"}, &stubApprovalChannel{action: "timeout"}, rule)
@@ -199,7 +199,7 @@ func TestTripCountsOperatorRefusalsNotTimeouts(t *testing.T) {
 }
 
 func TestTripCountsTheRepeatGuard(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	g, _ := tripGate(t, config.GateTrip{Denials: 3, Within: "10m"}, &recordingApprovalChannel{action: "skip"},
 		config.ToolRule{Name: "send_email", RequireApproval: true})
 	// One refusal by the operator, then the identical call twice by the repeat guard.
@@ -215,7 +215,7 @@ func TestTripCountsTheRepeatGuard(t *testing.T) {
 }
 
 func TestTripOffByDefault(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	g := newToolGate(gateCfg(config.ToolRule{Name: "read_file"}), &countingChannel{})
 	for i := 0; i < 20; i++ {
 		tripCall(t, g, "agent-1", "wire_money", "")
@@ -229,7 +229,7 @@ func TestTripOffByDefault(t *testing.T) {
 }
 
 func TestTripScopeGateFreezesTheWholeGate(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	ch := &countingChannel{}
 	g, _ := tripGate(t, config.GateTrip{Denials: 2, Within: "5m", Scope: "gate"}, ch, config.ToolRule{Name: "read_file"})
 	tripCall(t, g, "agent-1", "wire_money", "")
@@ -287,7 +287,7 @@ func TestAgentFreezeSurvivesRestartAndReachesARunningGate(t *testing.T) {
 }
 
 func TestAgentFreezeRefusesConsumeAndIgnoresGrants(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	cfg := grantsBy(gateCfg(config.ToolRule{Name: "read_file"}, grantableEmail()), 7)
 	ch := &recordingApprovalChannel{action: "approve"}
 	g := newToolGate(cfg, ch)
@@ -328,7 +328,7 @@ func TestAgentFreezeRefusesConsumeAndIgnoresGrants(t *testing.T) {
 }
 
 func TestTelegramUnfreezeAgentAndRemainingNote(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	ops := []int64{111}
 	now := time.Now()
 	if msg := freezeCommand("/unfreeze", "agent-1", 999, ops, now); !strings.HasPrefix(msg, "Not allowed") {
@@ -423,7 +423,7 @@ func TestBuildDigestListsFrozenAgents(t *testing.T) {
 }
 
 func TestDigestSnapshotReadsAgentFreezes(t *testing.T) {
-	_, st := freezeStore(t)
+	st := useReliabilityStore(t)
 	if _, err := st.SetAgentFreeze("agent-1", "refused 2 times within 1m", "trip", time.Now()); err != nil {
 		t.Fatal(err)
 	}

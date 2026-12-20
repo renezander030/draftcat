@@ -159,3 +159,27 @@ func TestDoctorFlagsBusyPort(t *testing.T) {
 		t.Errorf("busy port: %+v", rep.Checks[0])
 	}
 }
+
+// A store whose open approval gates cannot be read is reported as such, not
+// as a store without open gates.
+func TestDoctorReportsUnreadableApprovals(t *testing.T) {
+	t.Setenv("DOC_TG_TOKEN", "123:abc")
+	t.Setenv("DOC_PROVIDER_KEY", "sk-test")
+	t.Setenv("DRAFTCAT_STATE_PATH", "")
+	statePath := filepath.Join(t.TempDir(), "state.db")
+	st, err := statestore.OpenStateStore(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().ExecContext(t.Context(), "DROP TABLE pending_approvals"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	rep := doctor(writeDoctorConfig(t, statePath), t.TempDir(), time.Now(), false)
+	if c := checkByName(rep, "state store"); c.Status != "ok" {
+		t.Fatalf("the usage ledger still reads: %+v", c)
+	}
+	if c := checkByName(rep, "approvals"); c.Status != "warn" || !strings.Contains(c.Detail, "unreadable") {
+		t.Errorf("an unreadable approval list is reported: %+v", c)
+	}
+}

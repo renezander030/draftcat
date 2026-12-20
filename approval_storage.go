@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/renezander030/draftcat/internal/approval"
 	"github.com/renezander030/draftcat/internal/config"
@@ -47,7 +48,11 @@ func recordSkip(secret []byte, runID, pipeline string, step config.StepConfig, d
 		return nil
 	}
 	if len(reason) > relay.MaxReasonLen {
-		reason = reason[:relay.MaxReasonLen]
+		end := relay.MaxReasonLen
+		for end > 0 && !utf8.RuneStart(reason[end]) {
+			end--
+		}
+		reason = reason[:end]
 	}
 	note := statestore.ApprovalNote{ReceiptID: envelope.ReceiptID, OperatorID: decider, Reason: reason, NotedAt: decidedAt}
 	if len(secret) > 0 {

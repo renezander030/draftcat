@@ -19,11 +19,16 @@ import (
 // that the caller once saw the token; these tests pin the body-and-time binding
 // that closes that.
 
-// newTempStateStore opens a throwaway SQLite store for tests that need the
-// replay guard (which lives in seen_items).
+// newTempStateStore opens an isolated SQLite store for tests that keep one
+// store handle. Short runs avoid filesystem syncs; full runs also exercise WAL.
+// Tests that reopen the database or inspect its files use an explicit path.
 func newTempStateStore(t *testing.T) *statestore.StateStore {
 	t.Helper()
-	s, err := statestore.OpenStateStore(filepath.Join(t.TempDir(), "state.db"))
+	path := ":memory:"
+	if !testing.Short() {
+		path = filepath.Join(t.TempDir(), "state.db")
+	}
+	s, err := statestore.OpenStateStore(path)
 	if err != nil {
 		t.Fatalf("open temp state store: %v", err)
 	}

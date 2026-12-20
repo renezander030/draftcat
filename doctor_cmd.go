@@ -253,7 +253,10 @@ func doctorState(rep *doctorReport, cfg *config.Config, now time.Time) {
 	if day.Unsettled > 0 {
 		rep.add("budget", "warn", fmt.Sprintf("%d provider call(s) with unsettled usage block new model calls", day.Unsettled), "run draftcat budget status, then draftcat budget reconcile")
 	}
-	if open, err := st.OpenApprovals(); err == nil && len(open) > 0 {
+	// An unreadable list is reported as such, never as no open gates.
+	if open, err := st.OpenApprovals(); err != nil {
+		rep.add("approvals", "warn", fmt.Sprintf("open approval gates are unreadable: %v", err), "start the engine once to upgrade an older store, then run draftcat pending")
+	} else if len(open) > 0 {
 		rep.add("approvals", "warn", fmt.Sprintf("%d approval gate(s) still open", len(open)), "they are closed out and reported at the next engine start; see draftcat pending")
 	}
 }

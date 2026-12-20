@@ -1177,10 +1177,7 @@ func runPipeline(cfg *config.Config, pipeline config.PipelineConfig, budget *Bud
 	}()
 
 	// Parse pipeline timeout
-	pipelineTimeout, _ := time.ParseDuration(cfg.Timeouts.PipelineTotal)
-	if pipelineTimeout == 0 {
-		pipelineTimeout = 5 * time.Minute
-	}
+	pipelineTimeout := cfg.Timeouts.PipelineTotalWindow()
 	ctx, cancel := context.WithTimeout(withRun(context.Background(), runID, pipeline.Name), pipelineTimeout)
 	defer cancel()
 
@@ -1505,8 +1502,12 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// a retry keeps the same fixed instructions first, so it reads them from the prompt cache too
 				r, err := callLLM(withStablePrefix(aiCtx, stable), cfg, role, callPrompt, budget)
 				aiCancel()
-				if (errors.Is(err, errNoChoices) || errors.Is(err, errOutputTruncated)) && r != nil {
-					// An empty or cut-off reply is paid for: its usage counts on the step either way.
+				var blocked *outputPolicyError
+				if errors.As(err, &blocked) {
+					r = &blocked.usage
+				}
+				if err != nil && r != nil {
+					// A paid reply's usage counts even when policy or content checks fail.
 					tokens += r.InputTokens + r.OutputTokens
 					cost += r.CostUSD
 					stepFields["model"], stepFields["tokens"], stepFields["cost_usd"] = r.Model, tokens, cost
@@ -1732,9 +1733,15 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// the next boot reconciles this row instead of the gate vanishing
 				// without a trace (see reconcileInterruptedApprovals).
 				openedAt := time.Now()
+				// The run's own deadline (timeouts.pipeline_total) also ends the
+				// wait; the pending row shows whichever comes first.
+				expiresAt := openedAt.Add(approvalTimeout)
+				if runDeadline, ok := ctx.Deadline(); ok && runDeadline.Before(expiresAt) {
+					expiresAt = runDeadline
+				}
 				pendingSum := sha256.Sum256([]byte(currentDraft))
 				pendingID, perr := state.BeginApproval(pipeline.Name, step.Name,
-					hex.EncodeToString(pendingSum[:]), quorumN, openedAt, openedAt.Add(approvalTimeout))
+					hex.EncodeToString(pendingSum[:]), quorumN, openedAt, expiresAt)
 				if perr != nil {
 					return fmt.Errorf("[step:%s] pending approval unavailable: %w", step.Name, perr)
 				}
@@ -1743,7 +1750,11 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 				// dispatches off-process (the relay) can name the gate it is
 				// asking about. In-binary channels ignore it.
 				approvalCtx, approvalCancel := context.WithTimeout(withStep(ctx, step.Name), approvalTimeout)
+				// escalate_after re-notifies once that much of the wait has
+				// passed; the reminder counts down to whichever deadline ends it.
+				stopEscalation := startEscalation(approvalCtx, ch, step, pipeline.Name, expiresAt.Sub(openedAt))
 				action, adjustText, approvers, aerr := getApproval(approvalCtx, currentDraft)
+				stopEscalation()
 				approvalCancel()
 
 				// The gate reached a terminal state in-process, whatever it was —
@@ -1752,9 +1763,20 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 					return fmt.Errorf("[step:%s] approval settlement unavailable: %w", step.Name, rerr)
 				}
 
+				// runEnded: the wait was cut by timeouts.pipeline_total, not by
+				// the approval window or the operator.
+				runEnded := errors.Is(ctx.Err(), context.DeadlineExceeded)
+				runEndedErr := func() error {
+					return fmt.Errorf("[step:%s] approval not completed: the run reached timeouts.pipeline_total (%s) while waiting for a decision, before the %s approval window ended",
+						step.Name, pipelineTimeout, approvalTimeout)
+				}
+
 				if aerr != nil {
 					if auditErr := recordAudit("timeout", currentDraft, nil); auditErr != nil {
 						return fmt.Errorf("[step:%s] approval receipt unavailable: %w", step.Name, auditErr)
+					}
+					if runEnded {
+						return runEndedErr()
 					}
 					return fmt.Errorf("[step:%s] %w", step.Name, aerr)
 				}
@@ -1782,6 +1804,9 @@ Description: We need an experienced LLM engineer to build a retrieval-augmented 
 					// e.g. a quorum "timeout" returned without an error
 					if auditErr := recordAudit("timeout", currentDraft, nil); auditErr != nil {
 						return fmt.Errorf("[step:%s] approval receipt unavailable: %w", step.Name, auditErr)
+					}
+					if runEnded {
+						return runEndedErr()
 					}
 					return fmt.Errorf("[step:%s] approval not completed (%s)", step.Name, action)
 				}
@@ -1865,6 +1890,15 @@ func reconcileInterruptedApprovals(st *statestore.StateStore, ch OperatorChannel
 	pending, err := st.InterruptedApprovals()
 	if err != nil {
 		log.Printf("[approval] could not read pending approvals: %v", err)
+		// Gates open at the last shutdown may exist: say so rather than start
+		// as if there were none.
+		if ch != nil {
+			msg := "[draftcat] Approvals still open at the last shutdown could not be read, so none were closed out. " +
+				"Buttons on older approval messages may no longer do anything; check draftcat pending and re-run a pipeline whose action is still wanted."
+			if e := ch.Send(msg); e != nil {
+				log.Printf("[approval] could not notify operator of unreadable approvals: %v", e)
+			}
+		}
 		return
 	}
 	if len(pending) == 0 {

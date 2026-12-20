@@ -72,6 +72,7 @@ func TestApproveAndAllowIsOfferedOnlyWhereGrantsAre(t *testing.T) {
 
 // Telegram shows the button only when offered, and a tap returns the offer.
 func TestTelegramApproveAndAllowButton(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	bot, s := newScriptedBot()
 	bot.startPump(2 * time.Millisecond)
 	defer bot.stopPump()

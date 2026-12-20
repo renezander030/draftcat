@@ -20,7 +20,7 @@ import (
 func TestToolGate_RefusalsLeaveSignedReceipts(t *testing.T) {
 	const secret = "refusal-receipts-key"
 	t.Setenv("DRAFTCAT_APPROVAL_SECRET", secret)
-	_, st := lifecycleHTTPStore(t)
+	st := useReliabilityStore(t)
 	cfg := gateCfg(config.ToolRule{Name: "read_calendar"}, config.ToolRule{Name: "send_email", RequireApproval: true})
 	cfg.Timeouts.OperatorApproval = "1m"
 	g := newToolGate(cfg, &stubApprovalChannel{action: "approve", delay: time.Minute})
@@ -84,8 +84,14 @@ func TestToolGate_RefusalsLeaveSignedReceipts(t *testing.T) {
 	if code := consume(permit.BindingHash); code != http.StatusConflict {
 		t.Fatalf("second consume: code %d, want 409", code)
 	}
-	// The approval window closes with no answer from the operator.
-	expires := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
+	// The approval window closes with no answer from the operator. The store
+	// keeps whole seconds, so the window ends at the next second boundary that
+	// is at least 300ms away rather than a fixed 1-2s ahead.
+	end := time.Now().Truncate(time.Second).Add(time.Second)
+	if time.Until(end) < 300*time.Millisecond {
+		end = end.Add(time.Second)
+	}
+	expires := end.UTC().Format(time.RFC3339)
 	if code, _ := post(toolGatePath, `{"action_id":"r-timeout","tool":"send_email","mode":"async","expires_at":"`+expires+`"}`); code != http.StatusAccepted {
 		t.Fatalf("timeout ask: code %d, want 202", code)
 	}

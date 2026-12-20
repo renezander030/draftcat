@@ -287,6 +287,7 @@ func TestToolGate_MaxRepeatsStopsAsking(t *testing.T) {
 // --- async tickets ---
 
 func TestToolGate_AsyncReturnsTicketThenDecision(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	ch := &countingChannel{stubApprovalChannel: stubApprovalChannel{action: "approve", id: 111, delay: 150 * time.Millisecond}}
 	g := newToolGate(gateCfg(config.ToolRule{Name: "send_email", RequireApproval: true}), ch)
 	code, resp := postGate(t, g, `{"tool":"send_email","mode":"async"}`)
@@ -303,6 +304,7 @@ func TestToolGate_AsyncReturnsTicketThenDecision(t *testing.T) {
 }
 
 func TestToolGate_WaitBoundedHoldFallsBackToTicket(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	ch := &countingChannel{stubApprovalChannel: stubApprovalChannel{action: "approve", id: 111, delay: 300 * time.Millisecond}}
 	g := newToolGate(gateCfg(config.ToolRule{Name: "send_email", RequireApproval: true}), ch)
 	start := time.Now()
@@ -336,6 +338,7 @@ func TestToolGate_UnknownTicketDenies(t *testing.T) {
 }
 
 func TestToolGate_IdenticalInFlightCallJoinsTheOpenPrompt(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	ch := &countingChannel{stubApprovalChannel: stubApprovalChannel{action: "approve", id: 111, delay: 200 * time.Millisecond}}
 	g := newToolGate(gateCfg(config.ToolRule{Name: "send_email", RequireApproval: true}), ch)
 	body := `{"tool":"send_email","args":{"to":"anna@example.com"},"agent":"h1","mode":"async"}`

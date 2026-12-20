@@ -445,6 +445,20 @@ type TimeoutConfig struct {
 // timeouts.operator_approval does not say.
 const DefaultOperatorApproval = 4 * time.Hour
 
+// DefaultPipelineTotal is how long one pipeline run may take, approval waits
+// included, when timeouts.pipeline_total does not say.
+const DefaultPipelineTotal = 5 * time.Minute
+
+// PipelineTotalWindow parses pipeline_total; empty, unparsable or zero =
+// DefaultPipelineTotal.
+func (t TimeoutConfig) PipelineTotalWindow() time.Duration {
+	d, _ := time.ParseDuration(t.PipelineTotal)
+	if d == 0 {
+		return DefaultPipelineTotal
+	}
+	return d
+}
+
 // OperatorApprovalWindow parses operator_approval; empty, unparsable, zero or
 // negative = DefaultOperatorApproval.
 func (t TimeoutConfig) OperatorApprovalWindow() time.Duration {

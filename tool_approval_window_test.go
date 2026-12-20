@@ -23,6 +23,7 @@ func windowGateCfg(t *testing.T, src string) *config.Config {
 // A rule's approval_window replaces timeouts.operator_approval for that
 // tool's calls, shorter or longer; a rule without one keeps the global.
 func TestToolGate_RuleApprovalWindow(t *testing.T) {
+	t.Parallel() // waits on timers; touches no package state or env
 	cfg := windowGateCfg(t, `
 timeouts: {operator_approval: 2s}
 tool_gate:
