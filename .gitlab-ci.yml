@@ -14,5 +14,5 @@ test:
     HUSKY: "0"
   script:
     - node --version
-    - npm ci --no-audit --no-fund
+    - npm ci --ignore-scripts --no-audit --no-fund
     - npm test
