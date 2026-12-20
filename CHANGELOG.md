@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 - 2026-12-20
 
 - `draftcat validate` checks `escalate_after` on approval steps: an unparsable or negative duration is an error, and a reminder at or past the gate's wait (or `escalate_to` without `escalate_after`) is a warning, since none of them would ever notify anyone.
 - `escalate_after` on an approval step now sends its reminder: the gate re-notifies the operator channel, naming `escalate_to`, once that much of the wait has passed without a decision. The reminder was documented but never armed for pipeline approval steps.
