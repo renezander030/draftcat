@@ -86,7 +86,8 @@ func TestValidatePipelineTotalShorterThanApprovalWindow(t *testing.T) {
 		{"defaults", "", "", []config.PipelineConfig{withApproval}, true},
 		{"shipped config", "5m", "4h", []config.PipelineConfig{noApproval, withApproval}, true},
 		{"run long enough", "5h", "4h", []config.PipelineConfig{withApproval}, false},
-		{"equal", "30m", "30m", []config.PipelineConfig{withApproval}, false},
+		{"equal", "30m", "30m", []config.PipelineConfig{withApproval}, true},
+		{"room for the steps before", "31m", "30m", []config.PipelineConfig{withApproval}, false},
 		{"no approval step", "5m", "4h", []config.PipelineConfig{noApproval}, false},
 	} {
 		cfg := &config.Config{Pipelines: c.pipes}

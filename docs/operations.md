@@ -126,9 +126,13 @@ timeouts:
 Whichever ends first ends the wait. When it is `pipeline_total`, the run's
 error says so (`the run reached timeouts.pipeline_total (5m0s) while waiting
 for a decision`) and `draftcat pending` shows the run's deadline as the
-gate's expiry. `draftcat validate` warns when `pipeline_total` is the shorter
-of the two for a pipeline with an approval step; raise it to at least the
-approval window to give the operator the full window.
+gate's expiry. The run's clock starts with its first step, so the steps
+before the approval step use part of `pipeline_total` before the wait begins.
+To give the operator the full window, set `pipeline_total` to the approval
+window plus the time those earlier steps take, for example `4h10m` with the
+`4h` window above. `draftcat validate` warns when `pipeline_total` is no
+longer than `operator_approval` for a pipeline with an approval step, since an
+equal value still cuts the window short.
 
 ## Pausing a failing pipeline
 
