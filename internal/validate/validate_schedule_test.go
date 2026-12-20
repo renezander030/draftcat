@@ -98,3 +98,48 @@ func TestValidatePipelineTotalShorterThanApprovalWindow(t *testing.T) {
 		}
 	}
 }
+
+// escalate_after must be a duration the engine can arm, shorter than the
+// wait it interrupts; escalate_to alone notifies nobody.
+func TestValidateEscalation(t *testing.T) {
+	for _, c := range []struct {
+		name, after, total string
+		to                 []int64
+		level, field       string
+	}{
+		{"typo", "30 min", "", nil, "error", ".escalate_after"},
+		{"negative", "-5m", "", nil, "error", ".escalate_after"},
+		{"zero", "0s", "", nil, "warn", ".escalate_after"},
+		{"past the approval window", "5h", "6h", nil, "warn", ".escalate_after"},
+		{"past the run deadline", "10m", "", nil, "warn", ".escalate_after"},
+		{"escalate_to alone", "", "", []int64{9}, "warn", ".escalate_to"},
+		{"armed", "30m", "6h", []int64{9}, "", ""},
+		{"none", "", "", nil, "", ""},
+	} {
+		cfg := &config.Config{}
+		cfg.Timeouts.OperatorApproval, cfg.Timeouts.PipelineTotal = "4h", c.total
+		st := config.StepConfig{Name: "ok", Type: "approval", EscalateAfter: c.after, EscalateTo: c.to}
+		rep := &validateReport{}
+		checkEscalation(cfg, st, "pipelines[0].steps[0:ok]", rep)
+		if c.level == "" {
+			if len(rep.Findings) != 0 {
+				t.Errorf("%s: want no finding, got %+v", c.name, rep.Findings)
+			}
+			continue
+		}
+		if len(rep.Findings) != 1 || len(findingsAt(rep, c.level, c.field)) != 1 {
+			t.Errorf("%s: want one %s at %s, got %+v", c.name, c.level, c.field, rep.Findings)
+		}
+	}
+}
+
+// The step check runs for every approval step of every pipeline.
+func TestValidatePipelinesCheckEscalation(t *testing.T) {
+	cfg := &config.Config{Pipelines: []config.PipelineConfig{{Name: "p", Schedule: "manual", Steps: []config.StepConfig{
+		{Name: "ok", Type: "approval", Channel: "telegram", EscalateAfter: "30 min"},
+	}}}}
+	rep := runCheckPipelines(cfg)
+	if len(findingsAt(rep, "error", "steps[0:ok].escalate_after")) != 1 {
+		t.Errorf("an unparsable escalate_after is an error: %+v", rep.Findings)
+	}
+}
