@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When the approvals open at the last shutdown cannot be read at start, the operator is told so, instead of the engine starting silently as if none had been open.
 - `draftcat doctor` reports an approval list it cannot read as a warning, instead of passing over it as a store with no open gates.
 - An approval wait cut short by the run's `timeouts.pipeline_total` now says so in the run error, instead of reading as an approval timeout, and `draftcat pending` shows the run's deadline as the gate's expiry. `draftcat validate` warns when `pipeline_total` is shorter than `operator_approval` for a pipeline with an approval step.
 - A model reply the provider cut off at the token limit (`finish_reason` `length`, or `max_tokens`) fails the call with a clear truncation error instead of reaching the output schema. The partial JSON is not parsed and not asked for again under `output_retries`, since a retry with the same limit would be cut off again; the reply's usage is settled and counts in the step's tokens and cost. Raise the model's `max_tokens` or shorten the prompt.

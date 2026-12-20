@@ -1886,6 +1886,15 @@ func reconcileInterruptedApprovals(st *statestore.StateStore, ch OperatorChannel
 	pending, err := st.InterruptedApprovals()
 	if err != nil {
 		log.Printf("[approval] could not read pending approvals: %v", err)
+		// Gates open at the last shutdown may exist: say so rather than start
+		// as if there were none.
+		if ch != nil {
+			msg := "[draftcat] Approvals still open at the last shutdown could not be read, so none were closed out. " +
+				"Buttons on older approval messages may no longer do anything; check draftcat pending and re-run a pipeline whose action is still wanted."
+			if e := ch.Send(msg); e != nil {
+				log.Printf("[approval] could not notify operator of unreadable approvals: %v", e)
+			}
+		}
 		return
 	}
 	if len(pending) == 0 {
