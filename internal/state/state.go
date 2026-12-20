@@ -58,15 +58,13 @@ func openStateDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// storeSync is the PRAGMA synchronous every store opens with.
+// storeSync is the PRAGMA synchronous every store opens with. Nothing in
+// the engine changes it. The short test runs of this package and of the
+// root package set it to OFF from TestMain (the root one through
+// go:linkname): on a busy disk the fsyncs at each store's checkpoint were
+// the largest and least steady part of the short suite's time. The full
+// suite keeps NORMAL, so it still runs the engine's own path.
 var storeSync = "NORMAL"
-
-// SkipFsyncInShortTests opens every later store with synchronous=OFF. Only a
-// test binary run with -short calls it, from TestMain: on a busy disk the
-// fsyncs at each store's checkpoint were the largest and least steady part
-// of the short suite's time. No test checks durability across power loss,
-// and the full suite keeps NORMAL, so it still runs the engine's own path.
-func SkipFsyncInShortTests() { storeSync = "OFF" }
 
 const memoryPath = ":memory:"
 
