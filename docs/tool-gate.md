@@ -198,6 +198,14 @@ argument's total already allowed today, and `--calls` the tool's calls already
 allowed today (`calls:` in a test case). The repeat guard and the operator
 channel are runtime state and are not part of the check.
 
+`draftcat gate hash-args arguments.json` prints the `sha256:...` argument digest
+used by the live gate. Use `-` instead of a filename to read standard input.
+It needs no configuration, credentials or state store, and accepts an empty
+object. Map keys are sorted exactly as in the runtime; number tokens keep their
+original spelling, so `1` and `1.0` have different digests. Null, non-object,
+duplicate-key, trailing-content and over-1-MiB input are refused. Pass the exact
+argument object that the harness sends to compare an integration's digest.
+
 `draftcat gate test` runs a file of cases and exits 1 when a decision differs,
 so a policy change can be reviewed in CI like code:
 

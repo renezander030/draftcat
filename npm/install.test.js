@@ -115,7 +115,9 @@ async function installFixture(t, options = {}) {
     const http = require("node:http"), https = require("node:https");
     const options = JSON.parse(process.env.DRAFTCAT_TEST_OPTIONS);
     const timer = global.setTimeout;
-    global.setTimeout = (fn, ms, ...args) => timer(fn, ms === 120000 && options.network !== "oversize" ? 240 : ms, ...args);
+    // Accelerate only the fixture that asserts the elapsed deadline. Success
+    // cases keep the real deadline so multiple redirect hops can complete.
+    global.setTimeout = (fn, ms, ...args) => timer(fn, ms === 120000 && options.network === "redirect-drip" ? 240 : ms, ...args);
     https.get = (url, opts, callback) => {
       const request = http.get(process.env.DRAFTCAT_TEST_ORIGIN + new URL(url).pathname, opts, callback);
       if (options.network === "idle") {

@@ -332,6 +332,49 @@ func checkTimeouts(cfg *config.Config, rep *validateReport) {
 			rep.errf(label, "duration %q must not be negative", val)
 		}
 	}
+	// An approval step waits inside its run, after the steps before it, so
+	// timeouts.pipeline_total ends the wait first unless it is longer than the
+	// approval window; an equal value still cuts the window short.
+	total, window := cfg.Timeouts.PipelineTotalWindow(), cfg.Timeouts.OperatorApprovalWindow()
+	if total <= 0 || total > window {
+		return
+	}
+	for _, p := range cfg.Pipelines {
+		for _, st := range p.Steps {
+			if st.Type == "approval" {
+				rep.warnf("timeouts.pipeline_total", "%s is no longer than the %s approval window (timeouts.operator_approval), so it leaves no time for the steps before the approval: an unanswered approval in pipeline %q fails when the run reaches %s, before its window ends", total, window, p.Name, total)
+				return
+			}
+		}
+	}
+}
+
+// checkEscalation checks an approval step's reminder: a duration the engine
+// can arm, and one shorter than the wait it is meant to interrupt. The engine
+// skips a reminder it cannot arm without failing the run, so this is where a
+// typo surfaces.
+func checkEscalation(cfg *config.Config, st config.StepConfig, spath string, rep *validateReport) {
+	if strings.TrimSpace(st.EscalateAfter) == "" {
+		if len(st.EscalateTo) > 0 {
+			rep.warnf(spath+".escalate_to", "has no effect without escalate_after; nobody is notified")
+		}
+		return
+	}
+	after, err := time.ParseDuration(strings.TrimSpace(st.EscalateAfter))
+	window := cfg.Timeouts.OperatorApprovalWindow()
+	if total := cfg.Timeouts.PipelineTotalWindow(); total > 0 && total < window {
+		window = total
+	}
+	switch {
+	case err != nil:
+		rep.errf(spath+".escalate_after", "invalid duration %q: %v (e.g. 30m)", st.EscalateAfter, err)
+	case after < 0:
+		rep.errf(spath+".escalate_after", "duration %q must not be negative", st.EscalateAfter)
+	case after == 0:
+		rep.warnf(spath+".escalate_after", "0 sends no reminder; leave it empty or set a duration such as 30m")
+	case after >= window:
+		rep.warnf(spath+".escalate_after", "%s is not shorter than the %s the gate can wait; the reminder never fires", after, window)
+	}
 }
 
 func checkBudgetAlerts(cfg *config.Config, rep *validateReport) {
@@ -620,6 +663,7 @@ func checkPipelines(cfg *config.Config, skills map[string]*skillsapi.SkillDef, s
 				if st.Mode != "" && st.Mode != "hitl" {
 					rep.warnf(spath+".mode", "only 'hitl' is supported (got %q)", st.Mode)
 				}
+				checkEscalation(cfg, st, spath, rep)
 				// An unimplemented channel is an ERROR, not a warning. The
 				// engine routes approvals to the one channel it is running;
 				// naming any other means the operator would be watching a

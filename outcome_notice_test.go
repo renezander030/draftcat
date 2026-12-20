@@ -27,7 +27,7 @@ func TestOutcomeNoticesFollowNotifyOutcomes(t *testing.T) {
 		notices int // after one success and one failure
 	}{{"", 0}, {"off", 0}, {"failed", 1}, {"all", 2}} {
 		t.Run("mode="+tc.mode, func(t *testing.T) {
-			lifecycleHTTPStore(t)
+			useReliabilityStore(t)
 			cfg := gateCfg(config.ToolRule{Name: "send"})
 			cfg.ToolGate.NotifyOutcomes = tc.mode
 			ch := &countingChannel{}

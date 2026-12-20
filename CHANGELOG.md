@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0 - 2026-12-20
+
+- `draftcat validate` checks `escalate_after` on approval steps: an unparsable or negative duration is an error, and a reminder at or past the gate's wait (or `escalate_to` without `escalate_after`) is a warning, since none of them would ever notify anyone.
+- `escalate_after` on an approval step now sends its reminder: the gate re-notifies the operator channel, naming `escalate_to`, once that much of the wait has passed without a decision. The reminder was documented but never armed for pipeline approval steps.
+- When the approvals open at the last shutdown cannot be read at start, the operator is told so, instead of the engine starting silently as if none had been open.
+- `draftcat doctor` reports an approval list it cannot read as a warning, instead of passing over it as a store with no open gates.
+- An approval wait cut short by the run's `timeouts.pipeline_total` now says so in the run error, instead of reading as an approval timeout, and `draftcat pending` shows the run's deadline as the gate's expiry. `draftcat validate` warns when `pipeline_total` is no longer than `operator_approval` for a pipeline with an approval step, since the steps before the approval use part of the run's time.
+- A model reply the provider cut off at the token limit (`finish_reason` `length`, or `max_tokens`) fails the call with a clear truncation error instead of reaching the output schema. The partial JSON is not parsed and not asked for again under `output_retries`, since a retry with the same limit would be cut off again; the reply's usage is settled and counts in the step's tokens and cost. Raise the model's `max_tokens` or shorten the prompt.
+- `draftcat gate hash-args arguments.json` prints the runtime's argument digest without config or credentials; `-` reads standard input, exact numbers are preserved, and malformed, ambiguous or oversized objects are refused.
+- Long skip reasons stop at a complete UTF-8 character within the 500-byte limit, keeping signed notes intact through JSON export.
+- Paid replies blocked by output policy retain their model, tokens and cost on the failed AI step's span, with blocked content withheld and no output retry.
+
 ## 0.17.0
 
 - An operator's refusal of a call outranks a standing grant: an identical call (same agent, tool and arguments) the operator refused inside `repeat_window` is not released by a grant, even one issued after the refusal, and is answered with that refusal. Other calls under the grant are released as before.

@@ -19,6 +19,7 @@ const gateUsage = `Usage:
   draftcat gate check <tool> [--args JSON] [--definition file.json] [--spent arg=N]... [--calls N] [--config path] [--json]
   draftcat gate test <cases.yaml> [--config path] [--compare old.yaml] [--json]
   draftcat gate hash-definition <file.json|->
+  draftcat gate hash-args <args.json|->
   draftcat gate diff-definition <pinned.json> <current.json> [--json]
   draftcat gate verify-grant <grant> --tool <tool> [--args JSON] [--max-age 5m] [--config path] [--json]
   draftcat gate freeze [--reason text] [--config path]
@@ -34,6 +35,7 @@ test          decide every case in a file and fail when one differs from its exp
               and print only the cases that decide differently (exit 1 when any
               does; expect is not checked)
 hash-definition  print the sha256 value to paste into a rule's definition_sha256
+hash-args     print the gate's args_hash for a JSON object file (or - for stdin)
 diff-definition  name what changed between a pinned tool definition and a
               current one, field by field: exit 0 when they hash alike, 1 when
               they differ (--json lists every change)
@@ -44,7 +46,7 @@ argument's total already allowed today, for rules with max_per_day, and
 --calls the tool's calls already allowed today, for max_calls_per_day (both
 default 0). verify-grant reads the key named by
 tool_gate.execution_grant.secret_env. check, test, hash-definition,
-diff-definition and verify-grant do not read or write the state store.
+diff-definition, hash-args and verify-grant do not read or write the state store.
 
 freeze        deny every gated tool call until unfreeze; a running engine sees it
               on its next call (also /freeze and /unfreeze in Telegram)
@@ -128,7 +130,7 @@ func gateCmd(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		if !gateValueFlags[a] {
-			if strings.HasPrefix(a, "-") {
+			if strings.HasPrefix(a, "-") && a != "-" {
 				_, _ = fmt.Fprintf(stderr, "gate: unknown option %q\n", a)
 				return 2
 			}
@@ -232,6 +234,9 @@ func gateCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if sub == "hash-definition" {
 		return gateHashDefinition(positional[0], stdout, stderr)
+	}
+	if sub == "hash-args" {
+		return gateHashArgs(positional[0], stdout, stderr)
 	}
 	if definitionPath != "" && sub != "check" {
 		_, _ = fmt.Fprintln(stderr, "gate: --definition belongs to check; test reads definition: from the file")
@@ -374,6 +379,35 @@ func gateHashDefinition(path string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	_, _ = fmt.Fprintln(stdout, hashCanonical(def))
+	return 0
+}
+
+// gateHashArgs uses the runtime's exact JSON decoding and argument hashing,
+// without loading config, credentials or state. The object may be empty.
+func gateHashArgs(path string, stdout, stderr io.Writer) int {
+	input := os.Stdin
+	if path != "-" {
+		// #nosec G304 -- the caller names the argument file.
+		f, err := os.Open(path)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "gate: read arguments: %v\n", err)
+			return 2
+		}
+		defer func() { _ = f.Close() }()
+		input = f
+	}
+	const limit = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(input, limit+1))
+	if err != nil || len(raw) > limit {
+		_, _ = fmt.Fprintln(stderr, "gate: arguments are unreadable or exceed the 1 MiB limit")
+		return 2
+	}
+	var args map[string]interface{}
+	if err := decodeStrictJSON(raw, &args); err != nil || args == nil {
+		_, _ = fmt.Fprintln(stderr, "gate: arguments must be one unambiguous JSON object")
+		return 2
+	}
+	_, _ = fmt.Fprintln(stdout, hashToolArgs(args))
 	return 0
 }
 

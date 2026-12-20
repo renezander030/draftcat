@@ -67,7 +67,7 @@ func digestJobFor(t *testing.T, sent *[]string) *digestJob {
 }
 
 func TestDigestJobSendsOncePerDayAcrossRestart(t *testing.T) {
-	_, st := lifecycleHTTPStore(t)
+	st := useReliabilityStore(t)
 	day := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 	if _, err := st.BeginApproval("tool-gate", "send_email", "h", 1, day.Add(-3*time.Hour), day.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestDigestJobSendsOncePerDayAcrossRestart(t *testing.T) {
 }
 
 func TestDigestJobSilentDayCountsAsHandled(t *testing.T) {
-	_, st := lifecycleHTTPStore(t)
+	st := useReliabilityStore(t)
 	day := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 	var sent []string
 	j := digestJobFor(t, &sent)
@@ -118,7 +118,7 @@ func TestDigestJobSilentDayCountsAsHandled(t *testing.T) {
 }
 
 func TestDigestJobRetriesAfterSendFailureAndCountsFailedOutcomes(t *testing.T) {
-	_, st := lifecycleHTTPStore(t)
+	st := useReliabilityStore(t)
 	g := newToolGate(gateCfg(config.ToolRule{Name: "send"}), nil)
 	_, allowed := postGate(t, g, `{"action_id":"f1","tool":"send"}`)
 	consumeGate(t, g, "f1", allowed.BindingHash)

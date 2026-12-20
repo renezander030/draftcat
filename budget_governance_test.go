@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,12 +28,7 @@ func providerBudgetConfig(url string) *config.Config {
 
 func providerBudgetStore(t *testing.T) *statestore.StateStore {
 	t.Helper()
-	st, err := statestore.OpenStateStore(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	return st
+	return newTempStateStore(t)
 }
 
 const smallPaidCompletion = `{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"cost":0.6}}`
