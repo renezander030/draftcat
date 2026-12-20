@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestOpenStateStore_MemoryStoresAreSeparate(t *testing.T) {
 	defer file.Close()
 	schema := func(s *StateStore) map[string]bool {
 		t.Helper()
-		tx, err := s.db.Begin()
+		tx, err := s.db.BeginTx(context.Background(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
