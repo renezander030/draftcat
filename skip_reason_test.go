@@ -21,7 +21,7 @@ func TestTelegramSkipWithReason(t *testing.T) {
 	waitFor(t, "prompt", func() bool { return s.sentCount() == 1 })
 
 	s.push(cbUpdate(1, 1, 7, "skip_reason"))
-	time.Sleep(20 * time.Millisecond)
+	waitForReasonPrompt(t, bot)
 	// Another operator's text does not count as the reason.
 	s.push(textUpdate(2, 8, 100, "not mine"), textUpdate(3, 7, 100, "Customer already paid"))
 
@@ -33,6 +33,14 @@ func TestTelegramSkipWithReason(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("skip with reason never resolved")
 	}
+}
+
+// waitForReasonPrompt returns once the gate has taken the "Skip with reason"
+// tap and asked for text. The pump routes a text message to a gate only after
+// that point; earlier text goes to the command loop, as in production.
+func waitForReasonPrompt(t *testing.T, bot *TGBot) {
+	t.Helper()
+	waitFor(t, "the gate to ask for the reason", func() bool { return bot.pump().textWaiter() != nil })
 }
 
 func TestTelegramSkipStandsWithoutReason(t *testing.T) {
@@ -85,12 +93,13 @@ func TestQuorumSkipWithReasonVetoesBeforeTheReason(t *testing.T) {
 	go func() { d, _ := bot.SendForQuorumApproval(context.Background(), "draft", 2, nil); res <- d }()
 	waitFor(t, "prompt", func() bool { return s.sentCount() == 1 })
 
-	s.push(cbUpdate(1, 1, 7, "approve"))
-	time.Sleep(20 * time.Millisecond)
-	s.push(cbUpdate(2, 1, 8, "skip_reason"))
-	time.Sleep(20 * time.Millisecond)
-	// An approval after the veto must not complete the quorum.
-	s.push(cbUpdate(3, 1, 7, "approve"), textUpdate(4, 8, 100, "Wrong invoice amount"))
+	// The gate reads its callbacks in order, so the approval is counted
+	// before the veto.
+	s.push(cbUpdate(1, 1, 7, "approve"), cbUpdate(2, 1, 8, "skip_reason"))
+	waitForReasonPrompt(t, bot)
+	// An approval after the veto must not complete the quorum: 8's approval
+	// would make it 2/2 if the veto let callbacks through.
+	s.push(cbUpdate(3, 1, 8, "approve"), textUpdate(4, 8, 100, "Wrong invoice amount"))
 
 	select {
 	case d := <-res:
