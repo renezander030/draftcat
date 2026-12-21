@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/renezander030/draftcat/internal/config"
@@ -159,43 +158,46 @@ func TestCallLLM_GivesUpAfterTheRateLimitRetryBudget(t *testing.T) {
 	}
 }
 
-// cancelOnRetryLog cancels when the client logs that it is about to back off.
-type cancelOnRetryLog struct {
-	cancel context.CancelFunc
-	once   sync.Once
-	at     time.Time
-}
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (c *cancelOnRetryLog) Write(p []byte) (int, error) {
-	if strings.Contains(string(p), "[llm] retry") {
-		c.once.Do(func() { c.at = time.Now(); c.cancel() })
-	}
-	return os.Stderr.Write(p)
-}
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestCallLLM_CancelledDuringBackoffReturnsPromptly(t *testing.T) {
+	// synctest needs a transport without real network I/O.
 	s := &llmServer{steps: []func(http.ResponseWriter){status(429, "30")}}
-	srv := httptest.NewServer(http.HandlerFunc(s.handler))
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// Cancel once the 429 has been read. A deadline set before the request
-	// can expire during the exchange on a busy host, which is another error.
-	hook := &cancelOnRetryLog{cancel: cancel}
-	prev := log.Writer()
-	log.SetOutput(hook)
-	defer log.SetOutput(prev)
+	prev := httpClient
+	httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		s.handler(rec, r)
+		return rec.Result(), nil
+	})}
+	defer func() { httpClient = prev }()
 
-	_, err := callLLM(ctx, llmCfg(srv.URL, "openrouter"), "drafter", "p")
-	if err == nil || !strings.Contains(err.Error(), "abandoned") {
-		t.Fatalf("err = %v, want the call abandoned on cancellation", err)
-	}
-	if took := time.Since(hook.at); took > 2*time.Second {
-		t.Fatalf("took %s to notice the cancelled context", took)
-	}
-	if s.hitCount() != 1 {
-		t.Fatalf("server hit %d time(s), want 1", s.hitCount())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		done := make(chan error, 1)
+		go func() {
+			_, err := callLLM(ctx, llmCfg("http://llm.test", "openrouter"), "drafter", "p")
+			done <- err
+		}()
+
+		// Wait returns once the call is blocked in its 30 s backoff.
+		synctest.Wait()
+		if len(done) != 0 || s.hitCount() != 1 {
+			t.Fatalf("call returned = %v after %d request(s), want it waiting after 1", len(done) != 0, s.hitCount())
+		}
+		cancel()
+		err := <-done
+		if err == nil || !strings.Contains(err.Error(), "abandoned") {
+			t.Fatalf("err = %v, want the call abandoned on cancellation", err)
+		}
+		// The bubble's clock moves only while everything in it is blocked.
+		if waited := time.Since(start); waited != 0 {
+			t.Fatalf("waited %s after the cancellation, want an immediate return", waited)
+		}
+	})
 }
 
 func TestRetryDelay_HonorsRetryAfterAndCaps(t *testing.T) {
