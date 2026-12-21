@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -157,20 +159,42 @@ func TestCallLLM_GivesUpAfterTheRateLimitRetryBudget(t *testing.T) {
 	}
 }
 
+// cancelOnRetryLog cancels when the client logs that it is about to back off.
+type cancelOnRetryLog struct {
+	cancel context.CancelFunc
+	once   sync.Once
+	at     time.Time
+}
+
+func (c *cancelOnRetryLog) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "[llm] retry") {
+		c.once.Do(func() { c.at = time.Now(); c.cancel() })
+	}
+	return os.Stderr.Write(p)
+}
+
 func TestCallLLM_CancelledDuringBackoffReturnsPromptly(t *testing.T) {
 	s := &llmServer{steps: []func(http.ResponseWriter){status(429, "30")}}
 	srv := httptest.NewServer(http.HandlerFunc(s.handler))
 	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Cancel once the 429 has been read. A deadline set before the request
+	// can expire during the exchange on a busy host, which is another error.
+	hook := &cancelOnRetryLog{cancel: cancel}
+	prev := log.Writer()
+	log.SetOutput(hook)
+	defer log.SetOutput(prev)
 
-	start := time.Now()
 	_, err := callLLM(ctx, llmCfg(srv.URL, "openrouter"), "drafter", "p")
 	if err == nil || !strings.Contains(err.Error(), "abandoned") {
-		t.Fatalf("err = %v, want the call abandoned on ctx expiry", err)
+		t.Fatalf("err = %v, want the call abandoned on cancellation", err)
 	}
-	if time.Since(start) > 2*time.Second {
-		t.Fatalf("took %s to notice the cancelled context", time.Since(start))
+	if took := time.Since(hook.at); took > 2*time.Second {
+		t.Fatalf("took %s to notice the cancelled context", took)
+	}
+	if s.hitCount() != 1 {
+		t.Fatalf("server hit %d time(s), want 1", s.hitCount())
 	}
 }
 
