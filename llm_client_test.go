@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/renezander030/draftcat/internal/config"
@@ -157,21 +158,46 @@ func TestCallLLM_GivesUpAfterTheRateLimitRetryBudget(t *testing.T) {
 	}
 }
 
-func TestCallLLM_CancelledDuringBackoffReturnsPromptly(t *testing.T) {
-	s := &llmServer{steps: []func(http.ResponseWriter){status(429, "30")}}
-	srv := httptest.NewServer(http.HandlerFunc(s.handler))
-	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-	start := time.Now()
-	_, err := callLLM(ctx, llmCfg(srv.URL, "openrouter"), "drafter", "p")
-	if err == nil || !strings.Contains(err.Error(), "abandoned") {
-		t.Fatalf("err = %v, want the call abandoned on ctx expiry", err)
-	}
-	if time.Since(start) > 2*time.Second {
-		t.Fatalf("took %s to notice the cancelled context", time.Since(start))
-	}
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCallLLM_CancelledDuringBackoffReturnsPromptly(t *testing.T) {
+	// synctest needs a transport without real network I/O.
+	s := &llmServer{steps: []func(http.ResponseWriter){status(429, "30")}}
+	prev := httpClient
+	httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		s.handler(rec, r)
+		return rec.Result(), nil
+	})}
+	defer func() { httpClient = prev }()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		done := make(chan error, 1)
+		go func() {
+			_, err := callLLM(ctx, llmCfg("http://llm.test", "openrouter"), "drafter", "p")
+			done <- err
+		}()
+
+		// Wait returns once the call is blocked in its 30 s backoff.
+		synctest.Wait()
+		if len(done) != 0 || s.hitCount() != 1 {
+			t.Fatalf("call returned = %v after %d request(s), want it waiting after 1", len(done) != 0, s.hitCount())
+		}
+		cancel()
+		err := <-done
+		if err == nil || !strings.Contains(err.Error(), "abandoned") {
+			t.Fatalf("err = %v, want the call abandoned on cancellation", err)
+		}
+		// The bubble's clock moves only while everything in it is blocked.
+		if waited := time.Since(start); waited != 0 {
+			t.Fatalf("waited %s after the cancellation, want an immediate return", waited)
+		}
+	})
 }
 
 func TestRetryDelay_HonorsRetryAfterAndCaps(t *testing.T) {
