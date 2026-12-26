@@ -11,6 +11,7 @@ import (
 	"context"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -257,16 +258,25 @@ func ServePrometheus(addr, path string) (io.Closer, error) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		_ = WriteMetrics(w)
 	})
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
-		_ = srv.ListenAndServe() // returns ErrServerClosed on graceful shutdown
+		_ = srv.Serve(listener) // returns ErrServerClosed on graceful shutdown
 	}()
-	return prometheusCloser{srv}, nil
+	return prometheusCloser{srv: srv, listener: listener}, nil
 }
 
-type prometheusCloser struct{ srv *http.Server }
+type prometheusCloser struct {
+	srv      *http.Server
+	listener net.Listener
+}
 
 func (c prometheusCloser) Close() error {
+	// Close owns the bound socket even when Serve has not registered it yet.
+	defer func() { _ = c.listener.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	return c.srv.Shutdown(ctx)

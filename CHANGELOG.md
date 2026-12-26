@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The Prometheus exporter reports an occupied port or invalid listen address at startup instead of reporting a listener that never opened. Closing it immediately after startup releases its port too; an exporter failure remains nonfatal to the engine.
+
 ## 0.18.0 - 2026-12-20
 
 - `draftcat validate` checks `escalate_after` on approval steps: an unparsable or negative duration is an error, and a reminder at or past the gate's wait (or `escalate_to` without `escalate_after`) is a warning, since none of them would ever notify anyone.
