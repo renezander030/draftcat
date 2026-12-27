@@ -488,3 +488,4 @@ Gmail GET and POST requests have a 30-second deadline and a 4 MiB response limit
 Gmail list, message and thread reads reject malformed JSON and non-object replies, and a failed message detail fails the whole recent-message fetch.
 Draft and send operations reject CR or LF in recipient, subject and threading headers before making a request; message bodies still support multiple lines.
 Voice triggers require a confirmed nonempty run ID; integer run IDs retain every digit, including values above JavaScript’s exact integer range.
+Workflow commits include only the selected definition file and preserve unrelated staged changes. File names are treated literally, including backslashes and glob characters.

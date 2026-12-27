@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Workflow commits include only the selected definition file and leave unrelated staged changes intact; file names are treated as literal paths.
+
 - Voice run triggers require a valid confirmation ID and preserve integer IDs exactly instead of converting them through floating point.
 
 - Draft and send operations reject newline injection in recipient, subject and reply headers before contacting Gmail; body newlines remain supported.

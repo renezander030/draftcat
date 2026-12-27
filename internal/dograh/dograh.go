@@ -60,10 +60,10 @@ func GitCommitWorkflow(vars map[string]string, data map[string]interface{}) (str
 		msg = "voice workflow update via draftcat guardrail"
 	}
 
-	if out, err := runGit(repoDir, "add", path); err != nil {
+	if out, err := runGit(repoDir, "--literal-pathspecs", "add", "--", path); err != nil {
 		return "", fmt.Errorf("git add %s: %v: %s", path, err, out)
 	}
-	if out, err := runGit(repoDir, "commit", "-m", msg); err != nil {
+	if out, err := runGit(repoDir, "--literal-pathspecs", "commit", "--only", "-m", msg, "--", path); err != nil {
 		return "", fmt.Errorf("git commit: %v: %s", err, out)
 	}
 	sha, err := runGit(repoDir, "rev-parse", "HEAD")
