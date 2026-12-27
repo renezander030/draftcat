@@ -24,7 +24,7 @@ func readResponse(resp *http.Response) ([]byte, error) {
 
 func decodeObject(body []byte, target any) error {
 	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || trimmed[0] != '{' {
-		return fmt.Errorf("Gmail response must be a JSON object")
+		return fmt.Errorf("gmail response must be a JSON object")
 	}
 	if err := json.Unmarshal(body, target); err != nil {
 		return fmt.Errorf("invalid Gmail response: %w", err)

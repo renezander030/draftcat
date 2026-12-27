@@ -11,7 +11,7 @@ import (
 )
 
 func TestPrometheusReturnsBindError(t *testing.T) {
-	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	occupied, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestPrometheusServesAndClosesListener(t *testing.T) {
 	if err := closer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+	if conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", addr); err == nil {
 		conn.Close()
 		t.Fatal("closed exporter still accepts connections")
 	}
@@ -80,7 +80,7 @@ func TestPrometheusCanCloseImmediately(t *testing.T) {
 		if err := closer.Close(); err != nil {
 			t.Fatal(err)
 		}
-		rebound, err := net.Listen("tcp", addr)
+		rebound, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
 		if err != nil {
 			t.Fatalf("Close must release the listener even before serving starts: %v", err)
 		}

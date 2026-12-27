@@ -76,15 +76,14 @@ func TestProviderErrorExcerptsRedactCredentials(t *testing.T) {
 				})
 				g := &GmailConnector{accessToken: secrets[0], expiresAt: time.Now().Add(time.Hour), token: GmailToken{Token: secrets[1], RefreshToken: secrets[2], ClientSecret: secrets[3], TokenURI: "https://oauth.example/token"}}
 				var err error
-				if oauth {
-					if post {
-						err = g.ExchangeCode("dummy-code", 8080)
-					} else {
-						err = g.refreshAccessToken()
-					}
-				} else if post {
+				switch {
+				case oauth && post:
+					err = g.ExchangeCode("dummy-code", 8080)
+				case oauth:
+					err = g.refreshAccessToken()
+				case post:
 					_, err = g.apiPost("drafts", []byte(`{}`))
-				} else {
+				default:
 					_, err = g.apiGet("messages")
 				}
 				http.DefaultClient.Transport = old

@@ -39,7 +39,7 @@ func TestTelegramRejectsInvalidResponses(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tgClient = &http.Client{Transport: tgReplyTransport(func(*http.Request) (*http.Response, error) {
-				var body io.ReadCloser = io.NopCloser(strings.NewReader(tc.body))
+				body := io.NopCloser(strings.NewReader(tc.body))
 				if tc.broken {
 					body = &tgBrokenBody{}
 				}

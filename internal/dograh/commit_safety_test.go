@@ -22,7 +22,7 @@ func TestWorkflowCommitPreservesOtherStagedFiles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("git", "show", "--pretty=", "--name-only", "HEAD")
+			cmd := exec.CommandContext(t.Context(), "git", "show", "--pretty=", "--name-only", "HEAD")
 			cmd.Dir = dir
 			out, err := cmd.Output()
 			if err != nil {

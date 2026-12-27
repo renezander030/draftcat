@@ -28,7 +28,7 @@ func TestGmailTransportIsBounded(t *testing.T) {
 				if _, ok := r.Context().Deadline(); !ok {
 					t.Error("request has no deadline")
 				}
-				var body io.ReadCloser = io.NopCloser(strings.NewReader(strings.Repeat(" ", 4<<20) + `{}`))
+				body := io.NopCloser(strings.NewReader(strings.Repeat(" ", 4<<20) + `{}`))
 				if broken {
 					body = &brokenGmailBody{}
 				}
