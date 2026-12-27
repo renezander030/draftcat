@@ -2,6 +2,7 @@ package gmail
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -81,24 +82,43 @@ func (g *GmailConnector) refreshAccessToken() error {
 		"refresh_token": {g.token.RefreshToken},
 		"grant_type":    {"refresh_token"},
 	}
-	resp, err := http.PostForm(g.token.TokenURI, data)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.token.TokenURI, strings.NewReader(data.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readResponse(resp)
+	if err != nil {
+		return err
+	}
 
 	var result struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 		Error       string `json:"error"`
 	}
-	json.Unmarshal(body, &result)
+	if err := json.Unmarshal(body, &result); err != nil {
+		return fmt.Errorf("invalid OAuth response: %w", err)
+	}
+	if strings.TrimSpace(result.AccessToken) == "" || result.ExpiresIn <= 0 || int64(result.ExpiresIn) > int64((1<<63-1)/time.Second) {
+		return fmt.Errorf("invalid OAuth access token or expiry")
+	}
 	if result.Error != "" {
 		return fmt.Errorf("token refresh failed: %s", result.Error)
 	}
 	g.accessToken = result.AccessToken
-	g.expiresAt = time.Now().Add(time.Duration(result.ExpiresIn-60) * time.Second)
+	lifetime := result.ExpiresIn
+	if lifetime > 60 {
+		lifetime -= 60
+	}
+	g.expiresAt = time.Now().Add(time.Duration(lifetime) * time.Second)
 
 	// Save refreshed token back — preserve all fields
 	g.token.Token = result.AccessToken
@@ -426,12 +446,22 @@ func (g *GmailConnector) ExchangeCode(code string, port int) error {
 		"grant_type":    {"authorization_code"},
 		"redirect_uri":  {fmt.Sprintf("http://localhost:%d", port)},
 	}
-	resp, err := http.PostForm(g.token.TokenURI, data)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.token.TokenURI, strings.NewReader(data.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readResponse(resp)
+	if err != nil {
+		return err
+	}
 
 	var result struct {
 		AccessToken  string `json:"access_token"`
@@ -441,13 +471,22 @@ func (g *GmailConnector) ExchangeCode(code string, port int) error {
 		Error        string `json:"error"`
 		ErrorDesc    string `json:"error_description"`
 	}
-	json.Unmarshal(body, &result)
+	if err := json.Unmarshal(body, &result); err != nil {
+		return fmt.Errorf("invalid OAuth response: %w", err)
+	}
+	if strings.TrimSpace(result.AccessToken) == "" || result.ExpiresIn <= 0 || int64(result.ExpiresIn) > int64((1<<63-1)/time.Second) {
+		return fmt.Errorf("invalid OAuth access token or expiry")
+	}
 	if result.Error != "" {
 		return fmt.Errorf("%s: %s", result.Error, result.ErrorDesc)
 	}
 
 	g.accessToken = result.AccessToken
-	g.expiresAt = time.Now().Add(time.Duration(result.ExpiresIn-60) * time.Second)
+	lifetime := result.ExpiresIn
+	if lifetime > 60 {
+		lifetime -= 60
+	}
+	g.expiresAt = time.Now().Add(time.Duration(lifetime) * time.Second)
 	g.token.Token = result.AccessToken
 	if result.RefreshToken != "" {
 		g.token.RefreshToken = result.RefreshToken

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- OAuth refresh and authorization validate replies before replacing saved credentials, including positive expiry and a nonempty access token.
+
 - Telegram validates HTTP status, complete JSON and response reads, caps replies at 4 MiB and retains the polling cursor on failure.
 
 - The Prometheus exporter reports an occupied port or invalid listen address at startup instead of reporting a listener that never opened. Closing it immediately after startup releases its port too; an exporter failure remains nonfatal to the engine.

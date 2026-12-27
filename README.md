@@ -483,3 +483,4 @@ MIT. See [LICENSE](LICENSE).
 
 Prometheus reports occupied ports and invalid listen addresses at startup and releases its socket on shutdown.
 Telegram rejects failed HTTP responses, invalid JSON, failed body reads and responses above 4 MiB; polling retains its cursor when a reply fails.
+OAuth refresh and authorization preserve saved credentials when the provider returns an error, incomplete token, invalid expiry or malformed response.
