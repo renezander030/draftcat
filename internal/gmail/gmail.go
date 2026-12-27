@@ -2,10 +2,10 @@ package gmail
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -81,24 +81,52 @@ func (g *GmailConnector) refreshAccessToken() error {
 		"refresh_token": {g.token.RefreshToken},
 		"grant_type":    {"refresh_token"},
 	}
-	resp, err := http.PostForm(g.token.TokenURI, data)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.token.TokenURI, strings.NewReader(data.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readResponse(resp)
+	if err != nil {
+		return err
+	}
 
 	var result struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-		Error       string `json:"error"`
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int    `json:"expires_in"`
+		Error        string `json:"error"`
+		ErrorDesc    string `json:"error_description"`
 	}
-	json.Unmarshal(body, &result)
+	if err := json.Unmarshal(body, &result); err != nil {
+		return fmt.Errorf("invalid OAuth response (HTTP %d)", resp.StatusCode)
+	}
 	if result.Error != "" {
-		return fmt.Errorf("token refresh failed: %s", result.Error)
+		detail := result.Error
+		if result.ErrorDesc != "" {
+			detail += ": " + result.ErrorDesc
+		}
+		return fmt.Errorf("token refresh failed: %s", g.providerExcerpt([]byte(detail), 300, result.AccessToken, result.RefreshToken))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("token refresh failed: HTTP %d", resp.StatusCode)
+	}
+	if strings.TrimSpace(result.AccessToken) == "" || result.ExpiresIn <= 0 || int64(result.ExpiresIn) > int64((1<<63-1)/time.Second) {
+		return fmt.Errorf("invalid OAuth access token or expiry")
 	}
 	g.accessToken = result.AccessToken
-	g.expiresAt = time.Now().Add(time.Duration(result.ExpiresIn-60) * time.Second)
+	lifetime := result.ExpiresIn
+	if lifetime > 60 {
+		lifetime -= 60
+	}
+	g.expiresAt = time.Now().Add(time.Duration(lifetime) * time.Second)
 
 	// Save refreshed token back — preserve all fields
 	g.token.Token = result.AccessToken
@@ -144,7 +172,12 @@ func (g *GmailConnector) apiGet(endpoint string) (json.RawMessage, error) {
 	if err := g.ensureToken(); err != nil {
 		return nil, err
 	}
-	req, _ := http.NewRequest("GET", "https://gmail.googleapis.com/gmail/v1/users/me/"+endpoint, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://gmail.googleapis.com/gmail/v1/users/me/"+endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+g.accessToken)
 
 	resp, err := http.DefaultClient.Do(req)
@@ -152,9 +185,12 @@ func (g *GmailConnector) apiGet(endpoint string) (json.RawMessage, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readResponse(resp)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, string(body)[:min(200, len(body))])
+		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, g.providerExcerpt(body, 200))
 	}
 	return body, nil
 }
@@ -176,14 +212,15 @@ func (g *GmailConnector) FetchRecent(query string, maxResults int) ([]Email, err
 			ID string `json:"id"`
 		} `json:"messages"`
 	}
-	json.Unmarshal(raw, &list)
+	if err := decodeObject(raw, &list); err != nil {
+		return nil, err
+	}
 
 	var emails []Email
 	for _, m := range list.Messages {
 		email, err := g.GetMessage(m.ID)
 		if err != nil {
-			log.Printf("[gmail] failed to get message %s: %v", m.ID, err)
-			continue
+			return nil, fmt.Errorf("get message %s: %w", m.ID, err)
 		}
 		emails = append(emails, *email)
 	}
@@ -198,7 +235,9 @@ func (g *GmailConnector) GetMessage(id string) (*Email, error) {
 	}
 
 	var msg message
-	json.Unmarshal(raw, &msg)
+	if err := decodeObject(raw, &msg); err != nil {
+		return nil, err
+	}
 	email := msg.summary()
 	// Use internalDate for accurate relative time
 	email.Date = timeAgo(time.Unix(msg.epochMillis()/1000, 0))
@@ -221,7 +260,9 @@ func (g *GmailConnector) FetchThread(threadID string) ([]Email, error) {
 		ID       string    `json:"id"`
 		Messages []message `json:"messages"`
 	}
-	json.Unmarshal(raw, &thread)
+	if err := decodeObject(raw, &thread); err != nil {
+		return nil, err
+	}
 
 	type msgWithTime struct {
 		email Email
@@ -333,7 +374,12 @@ func (g *GmailConnector) apiPost(endpoint string, body []byte) (json.RawMessage,
 	if err := g.ensureToken(); err != nil {
 		return nil, err
 	}
-	req, _ := http.NewRequest("POST", "https://gmail.googleapis.com/gmail/v1/users/me/"+endpoint, bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://gmail.googleapis.com/gmail/v1/users/me/"+endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+g.accessToken)
 	req.Header.Set("Content-Type", "application/json")
 
@@ -342,15 +388,30 @@ func (g *GmailConnector) apiPost(endpoint string, body []byte) (json.RawMessage,
 		return nil, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := readResponse(resp)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, string(respBody)[:min(300, len(respBody))])
+		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, g.providerExcerpt(respBody, 300))
 	}
 	return respBody, nil
 }
 
-// BuildReplyRaw creates a raw RFC 2822 message for replying
+func validateReplyHeaders(to, subject, inReplyTo, references string) error {
+	for _, field := range []struct{ name, value string }{{"recipient", to}, {"subject", subject}, {"in-reply-to", inReplyTo}, {"references", references}} {
+		if strings.ContainsAny(field.value, "\r\n") {
+			return fmt.Errorf("reply %s contains a newline", field.name)
+		}
+	}
+	return nil
+}
+
+// BuildReplyRaw creates a raw RFC 2822 reply, or an empty string for invalid headers.
 func BuildReplyRaw(to, subject, inReplyTo, references, body string) string {
+	if validateReplyHeaders(to, subject, inReplyTo, references) != nil {
+		return ""
+	}
 	if !strings.HasPrefix(strings.ToLower(subject), "re:") {
 		subject = "Re: " + subject
 	}
@@ -361,6 +422,9 @@ func BuildReplyRaw(to, subject, inReplyTo, references, body string) string {
 
 // CreateDraft creates a draft reply (requires gmail.compose scope)
 func (g *GmailConnector) CreateDraft(to, subject, inReplyTo, references, threadID, body string) error {
+	if err := validateReplyHeaders(to, subject, inReplyTo, references); err != nil {
+		return err
+	}
 	raw := BuildReplyRaw(to, subject, inReplyTo, references, body)
 	payload := map[string]interface{}{
 		"message": map[string]interface{}{
@@ -375,6 +439,9 @@ func (g *GmailConnector) CreateDraft(to, subject, inReplyTo, references, threadI
 
 // SendReply sends a reply directly (requires gmail.send scope)
 func (g *GmailConnector) SendReply(to, subject, inReplyTo, references, threadID, body string) error {
+	if err := validateReplyHeaders(to, subject, inReplyTo, references); err != nil {
+		return err
+	}
 	raw := BuildReplyRaw(to, subject, inReplyTo, references, body)
 	payload := map[string]interface{}{
 		"raw":      raw,
@@ -393,7 +460,9 @@ func (g *GmailConnector) GetFullMessage(id string) (*Email, string, string, stri
 	}
 
 	var msg message
-	json.Unmarshal(raw, &msg)
+	if err := decodeObject(raw, &msg); err != nil {
+		return nil, "", "", "", err
+	}
 
 	// The reply needs the whole body and the threading headers; it carries no labels.
 	email := Email{ID: msg.ID, Snippet: msg.Snippet, Body: msg.plainBody()}
@@ -426,12 +495,22 @@ func (g *GmailConnector) ExchangeCode(code string, port int) error {
 		"grant_type":    {"authorization_code"},
 		"redirect_uri":  {fmt.Sprintf("http://localhost:%d", port)},
 	}
-	resp, err := http.PostForm(g.token.TokenURI, data)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.token.TokenURI, strings.NewReader(data.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readResponse(resp)
+	if err != nil {
+		return err
+	}
 
 	var result struct {
 		AccessToken  string `json:"access_token"`
@@ -441,13 +520,29 @@ func (g *GmailConnector) ExchangeCode(code string, port int) error {
 		Error        string `json:"error"`
 		ErrorDesc    string `json:"error_description"`
 	}
-	json.Unmarshal(body, &result)
+	if err := json.Unmarshal(body, &result); err != nil {
+		return fmt.Errorf("invalid OAuth response (HTTP %d)", resp.StatusCode)
+	}
 	if result.Error != "" {
-		return fmt.Errorf("%s: %s", result.Error, result.ErrorDesc)
+		detail := result.Error
+		if result.ErrorDesc != "" {
+			detail += ": " + result.ErrorDesc
+		}
+		return fmt.Errorf("%s", g.providerExcerpt([]byte(detail), 300, result.AccessToken, result.RefreshToken, code))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("token exchange failed: HTTP %d", resp.StatusCode)
+	}
+	if strings.TrimSpace(result.AccessToken) == "" || result.ExpiresIn <= 0 || int64(result.ExpiresIn) > int64((1<<63-1)/time.Second) {
+		return fmt.Errorf("invalid OAuth access token or expiry")
 	}
 
 	g.accessToken = result.AccessToken
-	g.expiresAt = time.Now().Add(time.Duration(result.ExpiresIn-60) * time.Second)
+	lifetime := result.ExpiresIn
+	if lifetime > 60 {
+		lifetime -= 60
+	}
+	g.expiresAt = time.Now().Add(time.Duration(lifetime) * time.Second)
 	g.token.Token = result.AccessToken
 	if result.RefreshToken != "" {
 		g.token.RefreshToken = result.RefreshToken

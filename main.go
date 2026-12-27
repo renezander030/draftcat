@@ -678,8 +678,14 @@ func (t *TGBot) apiCall(method string, payload map[string]interface{}) (json.Raw
 			// The request URL embeds the bot token; transport errors quote it.
 			return nil, redactedError{err}
 		}
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
 		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("TG %s response read failed: %w", method, redactedError{readErr})
+		}
+		if len(respBody) > 4<<20 {
+			return nil, fmt.Errorf("TG %s response exceeds 4 MiB", method)
+		}
 
 		var result struct {
 			OK          bool            `json:"ok"`
@@ -690,15 +696,18 @@ func (t *TGBot) apiCall(method string, payload map[string]interface{}) (json.Raw
 				RetryAfter int `json:"retry_after"`
 			} `json:"parameters"`
 		}
-		_ = json.Unmarshal(respBody, &result)
-		if result.OK {
+		if err := json.Unmarshal(respBody, &result); err != nil {
+			return nil, fmt.Errorf("TG %s returned invalid JSON", method)
+		}
+		if result.OK && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return result.Result, nil
 		}
 		// Telegram's flood control says how long to wait. Wait that long and
 		// send again, up to tgMaxRetryWait in all, so an approval prompt is
 		// delayed rather than lost.
-		if wait := time.Duration(result.Parameters.RetryAfter) * time.Second; (result.ErrorCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusTooManyRequests) &&
-			wait > 0 && waited+wait <= tgMaxRetryWait {
+		if seconds := result.Parameters.RetryAfter; (result.ErrorCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusTooManyRequests) &&
+			seconds > 0 && int64(seconds) <= int64((tgMaxRetryWait-waited)/time.Second) {
+			wait := time.Duration(seconds) * time.Second
 			log.Printf("[telegram] %s rate limited, retrying in %s", method, wait)
 			tgSleep(wait)
 			waited += wait
@@ -1098,13 +1107,27 @@ func (t *TGBot) getUpdates() ([]TGUpdate, error) {
 		return nil, redactedError{err}
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
+	if err != nil {
+		return nil, fmt.Errorf("TG getUpdates response read failed: %w", redactedError{err})
+	}
+	if len(respBody) > 4<<20 {
+		return nil, fmt.Errorf("TG getUpdates response exceeds 4 MiB")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("TG getUpdates HTTP %d", resp.StatusCode)
+	}
 
 	var result struct {
 		OK     bool       `json:"ok"`
 		Result []TGUpdate `json:"result"`
 	}
-	json.Unmarshal(respBody, &result)
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return nil, fmt.Errorf("TG getUpdates returned invalid JSON")
+	}
+	if !result.OK {
+		return nil, fmt.Errorf("TG getUpdates failed")
+	}
 
 	if len(result.Result) > 0 {
 		t.offset = result.Result[len(result.Result)-1].UpdateID + 1

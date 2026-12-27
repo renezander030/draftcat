@@ -60,10 +60,10 @@ func GitCommitWorkflow(vars map[string]string, data map[string]interface{}) (str
 		msg = "voice workflow update via draftcat guardrail"
 	}
 
-	if out, err := runGit(repoDir, "add", path); err != nil {
+	if out, err := runGit(repoDir, "--literal-pathspecs", "add", "--", path); err != nil {
 		return "", fmt.Errorf("git add %s: %v: %s", path, err, out)
 	}
-	if out, err := runGit(repoDir, "commit", "-m", msg); err != nil {
+	if out, err := runGit(repoDir, "--literal-pathspecs", "commit", "--only", "-m", msg, "--", path); err != nil {
 		return "", fmt.Errorf("git commit: %v: %s", err, out)
 	}
 	sha, err := runGit(repoDir, "rev-parse", "HEAD")
@@ -137,13 +137,30 @@ func DograhTriggerRun(cfg Config, vars map[string]string, data map[string]interf
 	}
 
 	var resp struct {
-		WorkflowRunID any `json:"workflow_run_id"`
+		WorkflowRunID json.RawMessage `json:"workflow_run_id"`
 	}
-	_ = json.Unmarshal(respBody, &resp)
-	if resp.WorkflowRunID == nil {
-		return "", nil
+	if err := json.Unmarshal(respBody, &resp); err != nil {
+		return "", fmt.Errorf("dograh trigger: invalid run confirmation: %w", err)
 	}
-	return fmt.Sprint(resp.WorkflowRunID), nil
+	id := bytes.TrimSpace(resp.WorkflowRunID)
+	if len(id) > 0 && id[0] == '"' {
+		var value string
+		if err := json.Unmarshal(id, &value); err == nil && strings.TrimSpace(value) != "" {
+			return value, nil
+		}
+	} else if len(id) > 0 && id[0] >= '1' && id[0] <= '9' {
+		valid := true
+		for _, c := range id {
+			if c < '0' || c > '9' {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return string(id), nil
+		}
+	}
+	return "", fmt.Errorf("dograh trigger: missing or invalid workflow_run_id")
 }
 
 // DograhUpdateWorkflow PUTs an updated workflow_definition to prod via
