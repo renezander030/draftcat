@@ -478,3 +478,8 @@ The deterministic-boundary architecture is documented in the **Production AI Aut
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Connector reliability
+
+Prometheus reports occupied ports and invalid listen addresses at startup and releases its socket on shutdown.
+Telegram rejects failed HTTP responses, invalid JSON, failed body reads and responses above 4 MiB; polling retains its cursor when a reply fails.

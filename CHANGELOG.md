@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Telegram validates HTTP status, complete JSON and response reads, caps replies at 4 MiB and retains the polling cursor on failure.
+
 - The Prometheus exporter reports an occupied port or invalid listen address at startup instead of reporting a listener that never opened. Closing it immediately after startup releases its port too; an exporter failure remains nonfatal to the engine.
 
 ## 0.18.0 - 2026-12-20
