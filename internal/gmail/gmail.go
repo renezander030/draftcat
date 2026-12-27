@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -164,7 +163,12 @@ func (g *GmailConnector) apiGet(endpoint string) (json.RawMessage, error) {
 	if err := g.ensureToken(); err != nil {
 		return nil, err
 	}
-	req, _ := http.NewRequest("GET", "https://gmail.googleapis.com/gmail/v1/users/me/"+endpoint, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://gmail.googleapis.com/gmail/v1/users/me/"+endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+g.accessToken)
 
 	resp, err := http.DefaultClient.Do(req)
@@ -172,7 +176,10 @@ func (g *GmailConnector) apiGet(endpoint string) (json.RawMessage, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := readResponse(resp)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, string(body)[:min(200, len(body))])
 	}
@@ -353,7 +360,12 @@ func (g *GmailConnector) apiPost(endpoint string, body []byte) (json.RawMessage,
 	if err := g.ensureToken(); err != nil {
 		return nil, err
 	}
-	req, _ := http.NewRequest("POST", "https://gmail.googleapis.com/gmail/v1/users/me/"+endpoint, bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://gmail.googleapis.com/gmail/v1/users/me/"+endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+g.accessToken)
 	req.Header.Set("Content-Type", "application/json")
 
@@ -362,7 +374,10 @@ func (g *GmailConnector) apiPost(endpoint string, body []byte) (json.RawMessage,
 		return nil, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := readResponse(resp)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, string(respBody)[:min(300, len(respBody))])
 	}

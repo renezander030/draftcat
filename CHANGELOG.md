@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Gmail GET and POST requests have a 30-second deadline, limit responses to 4 MiB and report interrupted response reads.
+
 - OAuth refresh and authorization validate replies before replacing saved credentials, including positive expiry and a nonempty access token.
 
 - Telegram validates HTTP status, complete JSON and response reads, caps replies at 4 MiB and retains the polling cursor on failure.
