@@ -1,4 +1,4 @@
 package main
 
 // version is overridden by the native release build.
-var version = "0.18.0"
+var version = "0.19.0"

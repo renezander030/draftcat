@@ -9,7 +9,7 @@ import (
 func TestMain(m *testing.M) {
 	flag.Parse()
 	if testing.Short() {
-		storeSync = "OFF"
+		SkipFsyncForShortTests()
 	}
 	os.Exit(m.Run())
 }

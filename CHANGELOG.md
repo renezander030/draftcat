@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.19.0 - 2026-12-27
+
+- OAuth and Gmail failures preserve bounded provider diagnostics while redacting credentials; HTTP failures still leave saved credentials unchanged.
+
+- Telegram checks retry delays against the remaining 30-second allowance before converting to a duration, preventing oversized values from wrapping into short waits.
+
+- Workflow commits include only the selected definition file and leave unrelated staged changes intact; file names are treated as literal paths.
+
+- Voice run triggers require a valid confirmation ID and preserve integer IDs exactly instead of converting them through floating point.
+
+- Draft and send operations reject newline injection in recipient, subject and reply headers before contacting Gmail; body newlines remain supported.
+
+- Gmail list, message and thread reads reject malformed and non-object JSON instead of returning empty or partial success.
+
+- Gmail GET and POST requests have a 30-second deadline, limit responses to 4 MiB and report interrupted response reads.
+
+- OAuth refresh and authorization validate replies before replacing saved credentials, including positive expiry and a nonempty access token.
+
+- Telegram validates HTTP status, complete JSON and response reads, caps replies at 4 MiB and retains the polling cursor on failure.
+
+- The Prometheus exporter reports an occupied port or invalid listen address at startup instead of reporting a listener that never opened. Closing it immediately after startup releases its port too; an exporter failure remains nonfatal to the engine.
+
 ## 0.18.0 - 2026-12-20
 
 - `draftcat validate` checks `escalate_after` on approval steps: an unparsable or negative duration is an error, and a reminder at or past the gate's wait (or `escalate_to` without `escalate_after`) is a warning, since none of them would ever notify anyone.
