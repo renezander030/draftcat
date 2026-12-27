@@ -475,18 +475,18 @@ The deterministic-boundary architecture is documented in the **Production AI Aut
 
 - [capcut-cli](https://github.com/renezander030/capcut-cli) — edit CapCut / JianYing video drafts from the CLI. Same DNA: single binary, no API, structured JSON boundary between agent and tool.
 
-## License
-
-MIT. See [LICENSE](LICENSE).
-
 ## Connector reliability
 
 - Prometheus reports occupied ports and invalid listen addresses at startup and releases its socket on shutdown.
 - Telegram rejects failed HTTP responses, invalid JSON, failed body reads and responses above 4 MiB; polling retains its cursor when a reply fails.
-- OAuth refresh and authorization preserve saved credentials when the provider returns an error, incomplete token, invalid expiry or malformed response.
+- OAuth refresh and authorization preserve saved credentials when the provider returns an error, incomplete token, invalid expiry or malformed response. Provider error codes and descriptions remain available, with credentials redacted.
 - Gmail GET and POST requests have a 30-second deadline and a 4 MiB response limit; interrupted reads fail the operation.
 - Gmail list, message and thread reads reject malformed JSON and non-object replies, and a failed message detail fails the whole recent-message fetch.
 - Draft and send operations reject CR or LF in recipient, subject and threading headers before making a request; message bodies still support multiple lines.
 - Voice triggers require a confirmed nonempty run ID; integer run IDs retain every digit, including values above JavaScript’s exact integer range.
 - Workflow commits include only the selected definition file and preserve unrelated staged changes. File names are treated literally, including backslashes and glob characters.
 - Telegram flood-control retries share a 30-second total wait allowance; excessive retry delays fail immediately, including values that would overflow a duration.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

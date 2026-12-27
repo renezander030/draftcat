@@ -99,18 +99,27 @@ func (g *GmailConnector) refreshAccessToken() error {
 	}
 
 	var result struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-		Error       string `json:"error"`
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int    `json:"expires_in"`
+		Error        string `json:"error"`
+		ErrorDesc    string `json:"error_description"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
-		return fmt.Errorf("invalid OAuth response: %w", err)
+		return fmt.Errorf("invalid OAuth response (HTTP %d)", resp.StatusCode)
+	}
+	if result.Error != "" {
+		detail := result.Error
+		if result.ErrorDesc != "" {
+			detail += ": " + result.ErrorDesc
+		}
+		return fmt.Errorf("token refresh failed: %s", g.providerExcerpt([]byte(detail), 300, result.AccessToken, result.RefreshToken))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("token refresh failed: HTTP %d", resp.StatusCode)
 	}
 	if strings.TrimSpace(result.AccessToken) == "" || result.ExpiresIn <= 0 || int64(result.ExpiresIn) > int64((1<<63-1)/time.Second) {
 		return fmt.Errorf("invalid OAuth access token or expiry")
-	}
-	if result.Error != "" {
-		return fmt.Errorf("token refresh failed: %s", result.Error)
 	}
 	g.accessToken = result.AccessToken
 	lifetime := result.ExpiresIn
@@ -181,7 +190,7 @@ func (g *GmailConnector) apiGet(endpoint string) (json.RawMessage, error) {
 		return nil, err
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, string(body)[:min(200, len(body))])
+		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, g.providerExcerpt(body, 200))
 	}
 	return body, nil
 }
@@ -384,7 +393,7 @@ func (g *GmailConnector) apiPost(endpoint string, body []byte) (json.RawMessage,
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, string(respBody)[:min(300, len(respBody))])
+		return nil, fmt.Errorf("gmail API %d: %s", resp.StatusCode, g.providerExcerpt(respBody, 300))
 	}
 	return respBody, nil
 }
@@ -512,13 +521,20 @@ func (g *GmailConnector) ExchangeCode(code string, port int) error {
 		ErrorDesc    string `json:"error_description"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
-		return fmt.Errorf("invalid OAuth response: %w", err)
+		return fmt.Errorf("invalid OAuth response (HTTP %d)", resp.StatusCode)
+	}
+	if result.Error != "" {
+		detail := result.Error
+		if result.ErrorDesc != "" {
+			detail += ": " + result.ErrorDesc
+		}
+		return fmt.Errorf("%s", g.providerExcerpt([]byte(detail), 300, result.AccessToken, result.RefreshToken, code))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("token exchange failed: HTTP %d", resp.StatusCode)
 	}
 	if strings.TrimSpace(result.AccessToken) == "" || result.ExpiresIn <= 0 || int64(result.ExpiresIn) > int64((1<<63-1)/time.Second) {
 		return fmt.Errorf("invalid OAuth access token or expiry")
-	}
-	if result.Error != "" {
-		return fmt.Errorf("%s: %s", result.Error, result.ErrorDesc)
 	}
 
 	g.accessToken = result.AccessToken

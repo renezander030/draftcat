@@ -2,6 +2,8 @@
 
 ## 0.19.0 - 2026-12-27
 
+- OAuth and Gmail failures preserve bounded provider diagnostics while redacting credentials; HTTP failures still leave saved credentials unchanged.
+
 - Telegram checks retry delays against the remaining 30-second allowance before converting to a duration, preventing oversized values from wrapping into short waits.
 
 - Workflow commits include only the selected definition file and leave unrelated staged changes intact; file names are treated as literal paths.
