@@ -389,8 +389,20 @@ func (g *GmailConnector) apiPost(endpoint string, body []byte) (json.RawMessage,
 	return respBody, nil
 }
 
-// BuildReplyRaw creates a raw RFC 2822 message for replying
+func validateReplyHeaders(to, subject, inReplyTo, references string) error {
+	for _, field := range []struct{ name, value string }{{"recipient", to}, {"subject", subject}, {"in-reply-to", inReplyTo}, {"references", references}} {
+		if strings.ContainsAny(field.value, "\r\n") {
+			return fmt.Errorf("reply %s contains a newline", field.name)
+		}
+	}
+	return nil
+}
+
+// BuildReplyRaw creates a raw RFC 2822 reply, or an empty string for invalid headers.
 func BuildReplyRaw(to, subject, inReplyTo, references, body string) string {
+	if validateReplyHeaders(to, subject, inReplyTo, references) != nil {
+		return ""
+	}
 	if !strings.HasPrefix(strings.ToLower(subject), "re:") {
 		subject = "Re: " + subject
 	}
@@ -401,6 +413,9 @@ func BuildReplyRaw(to, subject, inReplyTo, references, body string) string {
 
 // CreateDraft creates a draft reply (requires gmail.compose scope)
 func (g *GmailConnector) CreateDraft(to, subject, inReplyTo, references, threadID, body string) error {
+	if err := validateReplyHeaders(to, subject, inReplyTo, references); err != nil {
+		return err
+	}
 	raw := BuildReplyRaw(to, subject, inReplyTo, references, body)
 	payload := map[string]interface{}{
 		"message": map[string]interface{}{
@@ -415,6 +430,9 @@ func (g *GmailConnector) CreateDraft(to, subject, inReplyTo, references, threadI
 
 // SendReply sends a reply directly (requires gmail.send scope)
 func (g *GmailConnector) SendReply(to, subject, inReplyTo, references, threadID, body string) error {
+	if err := validateReplyHeaders(to, subject, inReplyTo, references); err != nil {
+		return err
+	}
 	raw := BuildReplyRaw(to, subject, inReplyTo, references, body)
 	payload := map[string]interface{}{
 		"raw":      raw,

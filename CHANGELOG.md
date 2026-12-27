@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Draft and send operations reject newline injection in recipient, subject and reply headers before contacting Gmail; body newlines remain supported.
+
 - Gmail list, message and thread reads reject malformed and non-object JSON instead of returning empty or partial success.
 
 - Gmail GET and POST requests have a 30-second deadline, limit responses to 4 MiB and report interrupted response reads.
