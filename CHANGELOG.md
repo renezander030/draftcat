@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.19.0 - 2026-12-27
+
+- Telegram checks retry delays against the remaining 30-second allowance before converting to a duration, preventing oversized values from wrapping into short waits.
 
 - Workflow commits include only the selected definition file and leave unrelated staged changes intact; file names are treated as literal paths.
 

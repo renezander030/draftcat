@@ -705,8 +705,9 @@ func (t *TGBot) apiCall(method string, payload map[string]interface{}) (json.Raw
 		// Telegram's flood control says how long to wait. Wait that long and
 		// send again, up to tgMaxRetryWait in all, so an approval prompt is
 		// delayed rather than lost.
-		if wait := time.Duration(result.Parameters.RetryAfter) * time.Second; (result.ErrorCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusTooManyRequests) &&
-			wait > 0 && waited+wait <= tgMaxRetryWait {
+		if seconds := result.Parameters.RetryAfter; (result.ErrorCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusTooManyRequests) &&
+			seconds > 0 && int64(seconds) <= int64((tgMaxRetryWait-waited)/time.Second) {
+			wait := time.Duration(seconds) * time.Second
 			log.Printf("[telegram] %s rate limited, retrying in %s", method, wait)
 			tgSleep(wait)
 			waited += wait
