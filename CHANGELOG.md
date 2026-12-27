@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Voice run triggers require a valid confirmation ID and preserve integer IDs exactly instead of converting them through floating point.
+
 - Draft and send operations reject newline injection in recipient, subject and reply headers before contacting Gmail; body newlines remain supported.
 
 - Gmail list, message and thread reads reject malformed and non-object JSON instead of returning empty or partial success.
