@@ -485,3 +485,4 @@ Prometheus reports occupied ports and invalid listen addresses at startup and re
 Telegram rejects failed HTTP responses, invalid JSON, failed body reads and responses above 4 MiB; polling retains its cursor when a reply fails.
 OAuth refresh and authorization preserve saved credentials when the provider returns an error, incomplete token, invalid expiry or malformed response.
 Gmail GET and POST requests have a 30-second deadline and a 4 MiB response limit; interrupted reads fail the operation.
+Gmail list, message and thread reads reject malformed JSON and non-object replies, and a failed message detail fails the whole recent-message fetch.

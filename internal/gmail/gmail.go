@@ -203,14 +203,15 @@ func (g *GmailConnector) FetchRecent(query string, maxResults int) ([]Email, err
 			ID string `json:"id"`
 		} `json:"messages"`
 	}
-	json.Unmarshal(raw, &list)
+	if err := decodeObject(raw, &list); err != nil {
+		return nil, err
+	}
 
 	var emails []Email
 	for _, m := range list.Messages {
 		email, err := g.GetMessage(m.ID)
 		if err != nil {
-			log.Printf("[gmail] failed to get message %s: %v", m.ID, err)
-			continue
+			return nil, fmt.Errorf("get message %s: %w", m.ID, err)
 		}
 		emails = append(emails, *email)
 	}
@@ -225,7 +226,9 @@ func (g *GmailConnector) GetMessage(id string) (*Email, error) {
 	}
 
 	var msg message
-	json.Unmarshal(raw, &msg)
+	if err := decodeObject(raw, &msg); err != nil {
+		return nil, err
+	}
 	email := msg.summary()
 	// Use internalDate for accurate relative time
 	email.Date = timeAgo(time.Unix(msg.epochMillis()/1000, 0))
@@ -248,7 +251,9 @@ func (g *GmailConnector) FetchThread(threadID string) ([]Email, error) {
 		ID       string    `json:"id"`
 		Messages []message `json:"messages"`
 	}
-	json.Unmarshal(raw, &thread)
+	if err := decodeObject(raw, &thread); err != nil {
+		return nil, err
+	}
 
 	type msgWithTime struct {
 		email Email
@@ -428,7 +433,9 @@ func (g *GmailConnector) GetFullMessage(id string) (*Email, string, string, stri
 	}
 
 	var msg message
-	json.Unmarshal(raw, &msg)
+	if err := decodeObject(raw, &msg); err != nil {
+		return nil, "", "", "", err
+	}
 
 	// The reply needs the whole body and the threading headers; it carries no labels.
 	email := Email{ID: msg.ID, Snippet: msg.Snippet, Body: msg.plainBody()}

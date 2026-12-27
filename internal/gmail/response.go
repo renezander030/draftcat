@@ -1,6 +1,8 @@
 package gmail
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,4 +21,14 @@ func readResponse(resp *http.Response) ([]byte, error) {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return body, nil
+}
+
+func decodeObject(body []byte, target any) error {
+	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || trimmed[0] != '{' {
+		return fmt.Errorf("Gmail response must be a JSON object")
+	}
+	if err := json.Unmarshal(body, target); err != nil {
+		return fmt.Errorf("invalid Gmail response: %w", err)
+	}
+	return nil
 }
